@@ -231,7 +231,9 @@ def find_ktx() -> str | None:
     exe = shutil.which("ktx")
     if exe:
         return exe
-    for c in ("/usr/local/bin/ktx", "/opt/homebrew/bin/ktx", "/usr/bin/ktx"):
+    for c in ("/usr/local/bin/ktx", "/opt/homebrew/bin/ktx", "/usr/bin/ktx",
+              str(Path.home() / ".local/bin/ktx"),  # user-level install (no admin needed)
+              str(Path.home() / ".local/opt/ktx-software/bin/ktx")):
         if Path(c).is_file():
             return c
     return None
