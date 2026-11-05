@@ -1,6 +1,7 @@
 """MCP-level tests via the SDK's in-memory client."""
 
 import json
+from pathlib import Path
 
 import anyio
 import pytest
@@ -101,3 +102,60 @@ def test_review_apply(root):
 
     again = payload(call("review_apply", {"notes": notes}))["results"]  # idempotent
     assert again["a"]["status"] == "approved" and len(p.get("a").reviews) == 1
+
+
+
+def test_http_transport_auth_and_health(tmp_path):
+    import os
+    import socket
+    import subprocess
+    import sys
+    import time
+    import urllib.error
+    import urllib.request
+
+    import anyio
+    from mcp import ClientSession
+    from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
+
+    root = tmp_path / "proj"
+    Project(root).init("http_test", 1, "pico8")
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    exe = str(Path(sys.executable).with_name("kiln-mcp"))
+    proc = subprocess.Popen([exe, "--transport", "http", "--host", "127.0.0.1", "--port", str(port)],
+                            env={**os.environ, "KILN_ROOT": str(root)},
+                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    try:
+        base = f"http://127.0.0.1:{port}"
+        for _ in range(50):
+            try:
+                health = json.loads(urllib.request.urlopen(base + "/health", timeout=1).read())
+                break
+            except OSError:
+                time.sleep(0.2)
+        assert health["kiln"] == "mcp" and health["project"] == "http_test"
+        tok = (root / ".kiln" / "mcp_token").read_text().strip()
+        assert len(tok) >= 24 and oct((root / ".kiln" / "mcp_token").stat().st_mode)[-3:] == "600"
+        for headers in ({}, {"Authorization": "Bearer wrong"}):
+            req = urllib.request.Request(base + "/mcp", data=b"{}", headers=headers, method="POST")
+            with pytest.raises(urllib.error.HTTPError) as exc:
+                urllib.request.urlopen(req, timeout=5)
+            assert exc.value.code == 401
+
+        async def go():
+            async with create_mcp_http_client(headers={"Authorization": f"Bearer {tok}"}) as http:
+                async with streamable_http_client(base + "/mcp", http_client=http) as st:
+                    async with ClientSession(st[0], st[1]) as sess:
+                        await sess.initialize()
+                        tools = {t.name for t in (await sess.list_tools()).tools}
+                        status = await sess.call_tool("project_status", {})
+                        return tools, status
+        tools, status = anyio.run(go)
+        assert {"model_create", "export", "asset_pull"} <= tools
+        assert json.loads(status.content[0].text)["project"] == "http_test"
+        assert tok not in proc.stderr.read1().decode() if proc.stderr else True
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)

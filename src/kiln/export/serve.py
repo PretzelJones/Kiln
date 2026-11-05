@@ -259,9 +259,10 @@ def run_pull_server() -> None:
 
     import sys
 
-    print(f"kiln-pull-server for {p.root}\n  MCP:   {base}/mcp\n  token: {tok}\n"
-          f"  add on the other machine:\n  claude mcp add --transport http kiln-pull {base}/mcp "
-          f"--header \"Authorization: Bearer {tok}\"", file=sys.stderr)
+    print(f"kiln-pull-server for {p.root}\n  MCP:   {base}/mcp\n"
+          f"  token: {p.root / '.kiln' / 'serve_token'}\n  add on the other machine:\n"
+          f"  claude mcp add --transport http kiln-pull {base}/mcp "
+          f"--header \"Authorization: Bearer <token>\"", file=sys.stderr)
     config = uvicorn.Config(guarded, log_level="warning")
     uvicorn.Server(config).run(sockets=_dual_stack_sockets(port()))
 

@@ -666,9 +666,99 @@ def export_profiles() -> list:
     return _wrap(kexport.list_profiles, _project())
 
 
-def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
-    mcp.run()
+# ---- transports ---------------------------------------------------------------------------
+
+DEFAULT_HTTP_PORT = 47654
+
+
+@mcp.custom_route("/health", methods=["GET"])
+async def _health(request):  # no auth: for uptime checks
+    from starlette.responses import JSONResponse
+
+    p = _project()
+    return JSONResponse({"kiln": "mcp", "ok": True, "initialized": p.is_initialized(),
+                         "project": p.load_manifest().get("project") if p.is_initialized() else None})
+
+
+def mcp_token(p: Project) -> str:
+    """Bearer token for the HTTP transport: $KILN_ROOT/.kiln/mcp_token (created on first use)."""
+    import secrets
+
+    f = p.root / ".kiln" / "mcp_token"
+    if not f.is_file():
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(secrets.token_urlsafe(32))
+        f.chmod(0o600)
+    tok = f.read_text().strip()
+    if len(tok) < 24:
+        raise SystemExit(f"{f} holds a token shorter than 24 characters; refusing to serve.")
+    return tok
+
+
+def http_app(p: Project):
+    """Full Kiln MCP over streamable HTTP at /mcp, every request except GET /health needing
+    `Authorization: Bearer <token>`. Anyone with the token can run every tool, including
+    Blender model scripts, as this user, so keep it on a trusted network."""
+    import hmac
+
+    from mcp.server.transport_security import TransportSecuritySettings
+    from starlette.responses import JSONResponse
+
+    tok = mcp_token(p).encode()
+    app = mcp.streamable_http_app(
+        host="0.0.0.0",
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
+
+    async def guarded(scope, receive, send):
+        if scope["type"] == "http" and not (scope["path"] == "/health" and scope["method"] == "GET"):
+            headers = {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])}
+            auth = headers.get("authorization", "")
+            got = auth[7:].strip().encode() if auth.lower().startswith("bearer ") else b""
+            if not got or not hmac.compare_digest(got, tok):
+                return await JSONResponse({"error": "missing or wrong bearer token"},
+                                          status_code=401)(scope, receive, send)
+        return await app(scope, receive, send)
+
+    return guarded
+
+
+def main(argv: list[str] | None = None) -> None:
+    import argparse
+    import os
+    import sys
+
+    ap = argparse.ArgumentParser(prog="kiln-mcp", description="Kiln MCP server")
+    ap.add_argument("--transport", choices=["stdio", "http"],
+                    default=os.environ.get("KILN_MCP_TRANSPORT", "stdio"))
+    ap.add_argument("--host", default=os.environ.get("KILN_MCP_HOST", "::"),
+                    help="HTTP bind address (default :: = all interfaces, IPv4 and IPv6)")
+    ap.add_argument("--port", type=int,
+                    default=int(os.environ.get("KILN_MCP_PORT", DEFAULT_HTTP_PORT)))
+    args = ap.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s",
+                        stream=sys.stderr)
+    if args.transport == "stdio":
+        mcp.run()
+        return
+    import socket
+
+    import uvicorn
+
+    p = _project()
+    app = http_app(p)  # creates the token before we announce anything
+    fam = socket.AF_INET6 if ":" in args.host else socket.AF_INET
+    sock = socket.socket(fam, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    if fam == socket.AF_INET6:
+        sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+    sock.bind((args.host, args.port))
+    sock.listen(128)
+    sock.setblocking(False)
+    print(f"kiln-mcp (http) for {p.root}\n  MCP:    http://<this host>:{args.port}/mcp\n"
+          f"  health: http://<this host>:{args.port}/health (no auth)\n"
+          f"  token:  {p.root / '.kiln' / 'mcp_token'} (send as Authorization: Bearer <token>)",
+          file=sys.stderr)
+    uvicorn.Server(uvicorn.Config(app, log_level="warning")).run(sockets=[sock])
 
 
 if __name__ == "__main__":

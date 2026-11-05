@@ -23,6 +23,8 @@ claude mcp add kiln -e KILN_ROOT=$PWD/kiln_project -- $PWD/.venv/bin/kiln-mcp
 ```
 Linux: see [docs/INSTALL_LINUX.md](docs/INSTALL_LINUX.md).
 
+Remote use: `kiln-mcp --transport http` (port 47654, bearer token in `$KILN_ROOT/.kiln/mcp_token`, `GET /health` without auth), then on the client: `claude mcp add --transport http kiln http://<host>:47654/mcp --header "Authorization: Bearer <token>"`. The token grants every tool, so keep it on a trusted network.
+
 The asset project (`KILN_ROOT`, by default `./kiln_project`) is a separate folder with its own git history. It isn't part of this repo.
 
 ## Docs

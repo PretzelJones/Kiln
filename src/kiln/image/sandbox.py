@@ -58,10 +58,31 @@ _BWRAP_OK: bool | None = None
 
 
 def _bwrap_cmd(work: Path) -> list[str]:
-    """Linux: read-only root, private /tmp, no network, writable job dir only."""
-    return ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
-            "--tmpfs", "/tmp", "--tmpfs", str(Path.home()), "--bind", str(work), str(work),
-            "--unshare-all", "--die-with-parent", "--chdir", str(work)]
+    """Linux: read-only root, private /tmp, home hidden behind a tmpfs, no network, writable
+    job dir only. The Python install, venv and runner are bound back (read-only) after the
+    home tmpfs, since a repo or venv under $HOME would otherwise vanish inside the sandbox."""
+    home = Path.home().resolve()
+    cmd = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
+           "--tmpfs", "/tmp", "--tmpfs", str(home)]
+    for d in _python_dirs():
+        if d == home or home in d.parents:  # only what the home tmpfs would hide
+            cmd += ["--ro-bind", str(d), str(d)]
+    return cmd + ["--bind", str(work), str(work), "--unshare-all", "--die-with-parent",
+                  "--chdir", str(work)]
+
+
+def _python_dirs() -> list[Path]:
+    """Folders the sandboxed interpreter needs: prefixes, site-packages, the runner, and the
+    real location of the python executable (venvs symlink it)."""
+    cand = {Path(sys.prefix), Path(sys.base_prefix), Path(sysconfig.get_paths()["purelib"]),
+            Path(sysconfig.get_paths()["platlib"]), RUNNER.parent,
+            Path(sys.executable).parent, Path(sys.executable).resolve().parent}
+    dirs = sorted({c.resolve() for c in cand if c.exists()}, key=lambda d: len(d.parts))
+    out: list[Path] = []
+    for d in dirs:  # drop folders already covered by a parent in the list
+        if not any(o == d or o in d.parents for o in out):
+            out.append(d)
+    return out
 
 
 def _bwrap_works() -> bool:

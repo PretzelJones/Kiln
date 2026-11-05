@@ -64,6 +64,33 @@ export KILN_ROOT=~/kiln_project KILN_BLENDER=/opt/blender/blender
 .venv/bin/python -c "from kiln.project import Project; Project().init('my_game', 1, 'pico8')"  # once
 claude mcp add kiln -e KILN_ROOT=$KILN_ROOT -e KILN_BLENDER=$KILN_BLENDER -- ~/kiln/.venv/bin/kiln-mcp
 ```
+### Kiln over HTTP (use CT 113's Kiln from Claude Code on another machine)
+`kiln-mcp --transport http` serves the full Kiln toolset as streamable HTTP at `/mcp`, with a bearer token, plus `GET /health` without auth (for Uptime Kuma). Port 47654 by default (`--port` / `KILN_MCP_PORT`, `--host` / `KILN_MCP_HOST`). The token is created at `$KILN_ROOT/.kiln/mcp_token` on first start and is never printed.
+```ini
+# /etc/systemd/system/kiln-mcp.service
+[Unit]
+Description=Kiln MCP (HTTP)
+After=network-online.target
+
+[Service]
+User=kiln
+Environment=KILN_ROOT=/home/kiln/kiln_project
+Environment=KILN_BLENDER=/opt/blender/blender
+ExecStart=/home/kiln/kiln/.venv/bin/kiln-mcp --transport http --port 47654
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+On the client machine (copy the token over a secure channel, never chat or git):
+```bash
+claude mcp add --transport http kiln http://kiln.pattywagon.lan:47654/mcp \
+  --header "Authorization: Bearer $(cat /path/to/mcp_token)"
+```
+Uptime Kuma: an HTTP(s) keyword monitor on `http://kiln.pattywagon.lan:47654/health` with keyword `"ok":true`.
+
+**Security:** anyone holding the token can run every Kiln tool on this machine as the `kiln` user, including Blender model scripts, which are arbitrary Python. Keep port 47654 on the LAN (firewall it from anything else) and rotate the token by deleting the file and restarting the service. The pull server (`kiln-pull-server`, port 47653) is the read-only alternative for game machines that only need exported files.
+
 To serve exports to game projects on other machines, run it as a service:
 ```ini
 # /etc/systemd/system/kiln-pull.service

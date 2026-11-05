@@ -343,3 +343,20 @@ def test_palette_check_tiles_ignore_border(proj):
     ops.tileset_create(proj, asset_id="terrain", tile_size=4, tiles=full)
     res = ops.palette_check(proj, "terrain")
     assert res["ok"], res["issues"]
+
+
+
+def test_bwrap_rebinds_venv_under_home(monkeypatch, tmp_path):
+    """Regression (CT 113): --tmpfs $HOME hid a venv living under $HOME, so bwrap couldn't exec
+    python. Everything the interpreter needs must be re-bound after the home tmpfs."""
+    import sys as _sys
+    from pathlib import Path as _P
+    venv_home = _P(_sys.prefix).resolve().parent  # pretend $HOME contains the venv
+    monkeypatch.setattr(sandbox.Path, "home", staticmethod(lambda: venv_home))
+    cmd = sandbox._bwrap_cmd(tmp_path)
+    tmpfs_at = cmd.index(str(venv_home), cmd.index("--tmpfs", cmd.index("/tmp")))
+    binds = [cmd[i + 1] for i, a in enumerate(cmd) if a == "--ro-bind" and i > tmpfs_at]
+    for needed in (_P(_sys.prefix).resolve(), sandbox.RUNNER.parent.resolve(),
+                   _P(_sys.executable).parent.resolve()):
+        assert any(needed == _P(b) or _P(b) in needed.parents for b in binds), needed
+    assert cmd[cmd.index("--bind") + 1] == str(tmp_path)  # job dir stays writable
