@@ -99,10 +99,17 @@ function copyText(text, btn) {
   if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(text).then(done, () => fallback()); return; }
   fallback();
   function fallback() {
-    const ta = document.createElement("textarea"); ta.value = text; ta.setAttribute("readonly", "");
-    ta.style.cssText = "position:fixed;top:0;left:0;opacity:0"; document.body.appendChild(ta); ta.select();
-    try { document.execCommand("copy"); done(); } catch (e) { prompt("Copy this:", text); }
+    // An open modal <dialog> makes everything outside it inert (nothing can be selected), so the helper
+    // textarea must live inside the dialog when one is open. Not readonly and 16px: iOS Safari needs both.
+    const host = document.querySelector("dialog[open]") || document.body;
+    const ta = document.createElement("textarea"); ta.value = text;
+    ta.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;font-size:16px";
+    host.appendChild(ta); ta.focus({preventScroll: true}); ta.select(); ta.setSelectionRange(0, text.length);
+    let ok = false;
+    try { ok = document.execCommand("copy") && ta.selectionStart !== ta.selectionEnd; } catch (e) { ok = false; }
     ta.remove();
+    if (btn) btn.focus({preventScroll: true});
+    if (ok) done(); else prompt("Copy this:", text);  // never claim success when nothing was copied
   }
 }
 const fmtDate = s => s ? new Date(s).toLocaleDateString(undefined, {year: "numeric", month: "short", day: "numeric"}) : "";
