@@ -1,0 +1,4 @@
+model-viewer.min.js is @google/model-viewer 4.0.0 (https://modelviewer.dev), copyright Google LLC,
+Apache License 2.0 (the bundle also contains BSD-3-Clause components, per its file header).
+Vendored locally so the library page never loads scripts from a CDN.
+License text: https://www.apache.org/licenses/LICENSE-2.0

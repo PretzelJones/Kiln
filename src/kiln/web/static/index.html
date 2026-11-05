@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kiln Library</title>
+<style>
+:root{--bg:#f6f5f1;--panel:#fff;--ink:#1c1c22;--muted:#6a6a75;--line:#e4e2dc;--accent:#d6003a;
+--chip:#eeece6;--checker-a:#d9d9d9;--checker-b:#c4c4c4;--shadow:0 1px 2px rgba(0,0,0,.06),0 4px 14px rgba(0,0,0,.05)}
+@media (prefers-color-scheme:dark){:root{--bg:#14141a;--panel:#1d1d25;--ink:#ececf1;--muted:#9b9ba8;--line:#2d2d38;
+--accent:#ff4d7a;--chip:#2a2a34;--checker-a:#34343e;--checker-b:#2b2b34;--shadow:0 1px 2px rgba(0,0,0,.4)}}
+*{box-sizing:border-box}html{color-scheme:light dark}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+header{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(8px);
+border-bottom:1px solid var(--line);padding:12px 16px}
+.top{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;max-width:1400px;margin:0 auto}
+h1{font-size:18px;margin:0;font-weight:700;letter-spacing:-.01em}h1 small{color:var(--muted);font-weight:500;margin-left:6px}
+.grow{flex:1}
+input[type=search],select{font:inherit;padding:8px 11px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink)}
+input[type=search]{min-width:220px}
+.tabs{display:flex;gap:6px;overflow-x:auto;max-width:1400px;margin:10px auto 0;padding-bottom:2px;scrollbar-width:thin}
+.tab{flex:none;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:99px;padding:6px 13px;cursor:pointer;font:inherit}
+.tab b{color:var(--muted);font-weight:600;margin-left:5px}
+.tab[aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.tab[aria-selected=true] b{color:inherit;opacity:.7}
+.tags{display:flex;gap:6px;flex-wrap:wrap;max-width:1400px;margin:8px auto 0}
+.chip{font-size:12px;background:var(--chip);border-radius:99px;padding:2px 9px;border:1px solid transparent;cursor:pointer;color:var(--ink)}
+.chip.on{border-color:var(--accent);color:var(--accent);font-weight:600}
+main{max-width:1400px;margin:0 auto;padding:16px;display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}
+main.wide{grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);overflow:hidden;
+display:flex;flex-direction:column;cursor:pointer;content-visibility:auto;contain-intrinsic-size:260px}
+.card:focus-visible{outline:2px solid var(--accent)}
+.thumb{height:170px;display:flex;align-items:center;justify-content:center;background:
+conic-gradient(var(--checker-a) 25%,var(--checker-b) 0 50%,var(--checker-a) 0 75%,var(--checker-b) 0) 0 0/16px 16px;overflow:hidden}
+.thumb.plain{background:var(--chip)}
+.thumb img,.thumb .anim{image-rendering:pixelated;image-rendering:crisp-edges;max-width:100%;max-height:100%}
+.thumb img.smooth{image-rendering:auto;width:100%;height:100%;object-fit:cover}
+.thumb .audio{width:100%;padding:0 12px}.thumb audio{width:100%}
+.meta{padding:10px 12px 12px;display:flex;flex-direction:column;gap:6px}
+.id{font-weight:650;word-break:break-all;font-size:14px}
+.sub{color:var(--muted);font-size:12px;display:flex;flex-wrap:wrap;gap:4px 10px}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+button.copy{margin-left:auto;font:inherit;font-size:12px;border:1px solid var(--line);background:var(--panel);color:var(--ink);
+border-radius:8px;padding:3px 9px;cursor:pointer}
+button.copy:hover{border-color:var(--accent)}button.copy.done{background:var(--accent);color:#fff;border-color:var(--accent)}
+.badge{font-size:11px;border:1px solid currentColor;border-radius:99px;padding:0 7px;color:#b26a00}
+@media (prefers-color-scheme:dark){.badge{color:#ffb547}}
+.empty{grid-column:1/-1;text-align:center;color:var(--muted);padding:60px 0}
+dialog{border:none;border-radius:16px;padding:0;max-width:min(920px,calc(100vw - 24px));width:100%;background:var(--panel);color:var(--ink);box-shadow:0 20px 60px rgba(0,0,0,.4)}
+dialog::backdrop{background:rgba(0,0,0,.55)}
+.dhead{display:flex;gap:10px;align-items:center;padding:14px 16px;border-bottom:1px solid var(--line)}
+.dhead h2{margin:0;font-size:17px;word-break:break-all}
+.x{margin-left:auto;font:inherit;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:8px;padding:4px 10px;cursor:pointer}
+.dbody{padding:16px;display:grid;gap:18px;max-height:min(78vh,860px);overflow:auto}
+.dbody h3{margin:0 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.big{display:flex;justify-content:center;align-items:center;min-height:200px;border-radius:12px;padding:10px;background:
+conic-gradient(var(--checker-a) 25%,var(--checker-b) 0 50%,var(--checker-a) 0 75%,var(--checker-b) 0) 0 0/16px 16px}
+.big img{image-rendering:pixelated;max-width:100%;max-height:420px}
+.big audio{width:100%}model-viewer{width:100%;height:380px;background:var(--chip);border-radius:12px}
+.pull{background:var(--chip);border:1px dashed var(--line);border-radius:12px;padding:12px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.pull code{font:13px ui-monospace,Menlo,monospace;word-break:break-all}
+table{border-collapse:collapse;width:100%;font-size:13px}td,th{padding:5px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:600;width:130px}a{color:var(--accent)}
+.strip{display:flex;gap:8px;flex-wrap:wrap}.strip img{height:64px;image-rendering:pixelated;border-radius:6px;background:var(--chip)}
+@media (max-width:560px){main{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));padding:12px;gap:10px}input[type=search]{min-width:0;width:100%}
+.thumb{height:130px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="top">
+    <h1>Kiln Library <small id="total"></small></h1><span class="grow"></span>
+    <input type="search" id="q" placeholder="Search id, tag, description" aria-label="Search">
+    <select id="proj" aria-label="Project"><option value="">All projects</option></select>
+  </div>
+  <nav class="tabs" id="tabs" role="tablist"></nav>
+  <div class="tags" id="tags"></div>
+</header>
+<main id="grid"></main>
+<dialog id="dlg" aria-label="Asset details"></dialog>
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const esc = t => String(t ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const state = {section: "all", project: "", tags: new Set(), q: "", data: null};
+const WIDE = new Set(["sfx", "music", "samples", "models"]);
+
+function copyText(text, btn) {
+  // http://<lan-name> isn't a secure context, so navigator.clipboard may be missing: fall back.
+  const done = () => { if (!btn) return; const o = btn.textContent; btn.textContent = "Copied"; btn.classList.add("done");
+    setTimeout(() => { btn.textContent = o; btn.classList.remove("done"); }, 1200); };
+  if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(text).then(done, () => fallback()); return; }
+  fallback();
+  function fallback() {
+    const ta = document.createElement("textarea"); ta.value = text; ta.setAttribute("readonly", "");
+    ta.style.cssText = "position:fixed;top:0;left:0;opacity:0"; document.body.appendChild(ta); ta.select();
+    try { document.execCommand("copy"); done(); } catch (e) { prompt("Copy this:", text); }
+    ta.remove();
+  }
+}
+const fmtDate = s => s ? new Date(s).toLocaleDateString(undefined, {year: "numeric", month: "short", day: "numeric"}) : "";
+const fmtDur = s => s == null ? "" : s < 10 ? s.toFixed(2) + " s" : Math.round(s) + " s";
+const fmtBytes = n => n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : n > 1024 ? Math.round(n / 1024) + " KB" : n + " B";
+
+async function load() {
+  const r = await fetch("/api/assets"); state.data = await r.json();
+  const p = $("#proj"); state.data.projects.forEach(x => p.add(new Option(x, x)));
+  p.style.display = state.data.projects.length > 1 ? "" : "none";
+  render();
+}
+function visible() {
+  const q = state.q.toLowerCase().trim();
+  return state.data.assets.filter(a =>
+    (state.section === "all" || a.section === state.section) &&
+    (!state.project || a.project === state.project) &&
+    [...state.tags].every(t => a.tags.includes(t)) &&
+    (!q || (a.id + " " + a.tags.join(" ") + " " + a.description + " " + a.category).toLowerCase().includes(q)));
+}
+function render() {
+  const d = state.data, base = d.assets.filter(a => !state.project || a.project === state.project);
+  const counts = {}; base.forEach(a => counts[a.section] = (counts[a.section] || 0) + 1);
+  $("#total").textContent = base.length + " assets";
+  const tabs = [{key: "all", label: "All", count: base.length}, ...d.sections.map(s => ({...s, count: counts[s.key] || 0})).filter(s => s.count)];
+  $("#tabs").innerHTML = tabs.map(t => `<button class="tab" role="tab" data-k="${t.key}" aria-selected="${t.key === state.section}">${esc(t.label)}<b>${t.count}</b></button>`).join("");
+  const tags = [...new Set(base.filter(a => state.section === "all" || a.section === state.section).flatMap(a => a.tags))].sort();
+  $("#tags").innerHTML = tags.map(t => `<button class="chip ${state.tags.has(t) ? "on" : ""}" data-t="${esc(t)}">${esc(t)}</button>`).join("");
+  const list = visible();
+  const grid = $("#grid"); grid.className = WIDE.has(state.section) ? "wide" : "";
+  grid.innerHTML = list.length ? list.map(cardHtml).join("") : `<div class="empty">Nothing here yet.</div>`;
+  hydrate(grid);
+}
+function thumbHtml(a) {
+  if (a.section === "animations") return `<div class="thumb"><div class="anim" data-a="${esc(a.project)}/${esc(a.id)}"></div></div>`;
+  if (a.audio) return `<div class="thumb plain"><div class="audio"><audio controls preload="none" ${a.loop ? "loop" : ""} src="${a.audio}"></audio></div></div>`;
+  const src = a.section === "models" ? (a.thumb || a.preview) : (a.image || a.preview);
+  const cls = a.section === "models" ? "smooth" : "";
+  return `<div class="thumb ${a.section === "models" ? "plain" : ""}">${src ? `<img class="${cls}" loading="lazy" decoding="async" alt="${esc(a.id)}" src="${src}">` : ""}</div>`;
+}
+function cardHtml(a) {
+  const d = a.dimensions, bits = [];
+  if (a.audio) bits.push(fmtDur(a.duration_s ?? d.duration_s));
+  if (d.width && a.section !== "models") bits.push(`${d.width}×${d.height}`);
+  if (d.frames > 1) bits.push(`${d.frames} frames`);
+  if (d.tile_size) bits.push(`${d.tile_size}px tiles ×${d.count}`);
+  if (d.tris) bits.push(`${d.tris} tris`);
+  return `<article class="card" tabindex="0" data-p="${esc(a.project)}" data-id="${esc(a.id)}">
+    ${thumbHtml(a)}
+    <div class="meta"><div class="id">${esc(a.id)}</div>
+      <div class="sub"><span>${esc(a.project)}</span>${bits.filter(Boolean).map(b => `<span>${esc(b)}</span>`).join("")}<span>${fmtDate(a.updated || a.created)}</span></div>
+      <div class="row">${a.tags.slice(0, 4).map(t => `<span class="chip" data-nofilter>${esc(t)}</span>`).join("")}
+        ${a.needs_review ? '<span class="badge">needs review</span>' : ""}
+        <button class="copy" data-copy="${esc(a.id)}">Copy ID</button></div></div></article>`;
+}
+// Animated sprites: step through the strip with the real frame timings, only while on screen.
+const animObs = "IntersectionObserver" in window ? new IntersectionObserver(es => es.forEach(e => {
+  const el = e.target; el._on = e.isIntersecting; if (e.isIntersecting && !el._t) tick(el);
+}), {rootMargin: "100px"}) : null;
+function tick(el) {
+  if (!el._on) { el._t = null; return; }
+  const f = el._f, i = el._i = ((el._i ?? -1) + 1) % f.n;
+  el.style.backgroundPosition = `${-i * f.w * f.s}px 0`;
+  el._t = setTimeout(() => tick(el), f.d[i] || 120);
+}
+function hydrate(root) {
+  root.querySelectorAll(".anim:not([data-ready])").forEach(el => {
+    const a = state.data.assets.find(x => x.project + "/" + x.id === el.dataset.a); if (!a) return;
+    const d = a.dimensions, s = Math.max(1, Math.floor(150 / Math.max(d.width, d.height)));
+    el.dataset.ready = 1; el._f = {n: d.frames, w: d.width, s, d: d.durations_ms || []};
+    Object.assign(el.style, {width: d.width * s + "px", height: d.height * s + "px", backgroundImage: `url(${a.image})`,
+      backgroundSize: `${d.width * s * d.frames}px ${d.height * s}px`, imageRendering: "pixelated"});
+    if (animObs) animObs.observe(el); else { el._on = true; tick(el); }
+  });
+}
+document.addEventListener("click", e => {
+  const copy = e.target.closest("[data-copy]"); if (copy) { e.stopPropagation(); copyText(copy.dataset.copy, copy); return; }
+  const tab = e.target.closest(".tab"); if (tab) { state.section = tab.dataset.k; state.tags.clear(); render(); return; }
+  const chip = e.target.closest("#tags .chip"); if (chip) { const t = chip.dataset.t; state.tags.has(t) ? state.tags.delete(t) : state.tags.add(t); render(); return; }
+  if (e.target.closest("audio,a")) return;
+  const card = e.target.closest(".card"); if (card) openDetail(card.dataset.p, card.dataset.id);
+});
+document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.classList.contains("card")) openDetail(e.target.dataset.p, e.target.dataset.id); });
+$("#q").addEventListener("input", e => { state.q = e.target.value; render(); });
+$("#proj").addEventListener("change", e => { state.project = e.target.value; state.tags.clear(); render(); });
+
+let mvLoaded = false;
+function loadModelViewer() {
+  if (mvLoaded) return; mvLoaded = true;
+  const s = document.createElement("script"); s.type = "module"; s.src = "/static/model-viewer.min.js"; document.head.appendChild(s);
+}
+async function openDetail(project, id) {
+  const dlg = $("#dlg"); dlg.innerHTML = `<div class="dhead"><h2>${esc(id)}</h2><button class="x" onclick="this.closest('dialog').close()">Close</button></div><div class="dbody">Loading…</div>`;
+  dlg.showModal();
+  const r = await fetch(`/api/asset/${encodeURIComponent(project)}/${encodeURIComponent(id)}`);
+  if (!r.ok) { dlg.querySelector(".dbody").textContent = "Couldn't load this asset."; return; }
+  const a = await r.json(), d = a.dimensions;
+  let media = "";
+  if (a.section === "models" && a.glb) { loadModelViewer(); media = `<model-viewer src="${a.glb}" camera-controls auto-rotate shadow-intensity="1" alt="${esc(a.id)}"></model-viewer>`
+      + (a.preview ? `<div class="big" style="margin-top:10px"><img style="image-rendering:auto" src="${a.preview}" alt="turntable"></div>` : ""); }
+  else if (a.audio) media = `<div class="big"><audio controls preload="metadata" ${a.loop ? "loop" : ""} src="${a.audio}"></audio></div>` + (a.preview ? `<div class="big" style="margin-top:10px"><img style="image-rendering:auto" src="${a.preview}" alt="analysis"></div>` : "");
+  else if (a.section === "animations") media = `<div class="big"><div class="anim" data-a="${esc(a.project)}/${esc(a.id)}"></div></div>` + (a.preview ? `<div class="big" style="margin-top:10px"><img style="image-rendering:auto" src="${a.preview}" alt="preview sheet"></div>` : "");
+  else media = `<div class="big"><img src="${a.image || a.preview}" alt="${esc(a.id)}"></div>` + (a.preview && a.image ? `<div class="big" style="margin-top:10px"><img style="image-rendering:auto" src="${a.preview}" alt="preview sheet"></div>` : "");
+  const rows = [["Project", a.project], ["Type", a.type + (a.category ? " · " + a.category : "")], ["Revision", "r" + String(a.revision).padStart(3, "0")],
+    ["Updated", fmtDate(a.updated)], ["Created", fmtDate(a.created)], ["Tags", a.tags.join(", ") || "—"],
+    ["Description", a.description || "—"], ["Status", a.needs_review ? "needs review" : "approved"]];
+  if (d.width) rows.push(["Size", `${d.width}×${d.height}` + (d.frames > 1 ? `, ${d.frames} frames` : "")]);
+  if (d.duration_s) rows.push(["Duration", fmtDur(d.duration_s)]);
+  if (d.tris) rows.push(["Triangles", d.tris]);
+  if (d.dimensions_m) rows.push(["Size (m)", d.dimensions_m.join(" × ")]);
+  const c = a.credits, cr = [];
+  if (c.license) cr.push(["License", c.license]);
+  if (c.pack) cr.push(["Pack", `${c.pack}${c.author ? " by " + c.author : ""}`]);
+  if (c.source_url) cr.push(["Source", `<a href="${esc(c.source_url)}" rel="noopener noreferrer" target="_blank">${esc(c.source_url)}</a>`]);
+  if (c.soundfont) cr.push(["Credit", c.soundfont]);
+  if (c.notes) cr.push(["Notes", c.notes]);
+  const say = a.pull.say;
+  dlg.innerHTML = `<div class="dhead"><h2>${esc(a.id)}</h2><button class="copy" data-copy="${esc(a.id)}">Copy ID</button><button class="x" onclick="this.closest('dialog').close()">Close</button></div>
+  <div class="dbody">${media}
+    <section><h3>Pull into your app</h3><div class="pull"><code>${esc(say)}</code><button class="copy" data-copy="${esc(say)}">Copy</button></div>
+      <div class="sub" style="margin-top:6px">Tell Claude Code this in your app's session. Kiln project: <b>${esc(a.pull.project)}</b>.</div></section>
+    <section><h3>Details</h3><table>${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join("")}</table></section>
+    ${cr.length ? `<section><h3>License &amp; credits</h3><table>${cr.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${k === "Source" ? v : esc(v)}</td></tr>`).join("")}</table></section>` : ""}
+    ${a.variations.length ? `<section><h3>Variations</h3><div class="strip">${a.variations.map(v => `<a href="#" onclick="openDetail('${esc(a.project)}','${esc(v.id)}');return false" title="${esc(v.id)}">${v.preview ? `<img loading="lazy" src="${v.preview}" alt="${esc(v.id)}">` : esc(v.id)}</a>`).join("")}</div></section>` : ""}
+    ${a.revisions.length > 1 ? `<section><h3>Revisions</h3><table>${a.revisions.slice().reverse().map(r => `<tr><th>r${String(r.revision).padStart(3, "0")}</th><td>${esc(fmtDate(r.created))}${r.note ? " · " + esc(r.note) : ""}</td></tr>`).join("")}</table></section>` : ""}
+    <section><h3>Files</h3><table>${a.files.map(f => `<tr><th>${esc(f.role)}</th><td><a href="${f.url}" download>${esc(f.path)}</a> <span class="sub">${fmtBytes(f.bytes)}</span></td></tr>`).join("")}</table></section>
+  </div>`;
+  hydrate(dlg);
+}
+window.openDetail = openDetail;
+load().catch(() => { $("#grid").innerHTML = '<div class="empty">Couldn\'t load the library.</div>'; });
+</script>
+</body>
+</html>

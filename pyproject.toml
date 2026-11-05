@@ -12,6 +12,7 @@ dev = ["pytest>=8"]
 kiln-mcp = "kiln.server:main"
 kiln-pull-server = "kiln.export.serve:main"
 kiln-worker = "kiln.model3d.worker:main"
+kiln-library-server = "kiln.web.library_server:main"
 
 [build-system]
 requires = ["hatchling"]

@@ -12,6 +12,7 @@ A game asset pipeline exposed as an MCP server. Claude (or any MCP client) build
 | Asset library | `library_search`, `library_fetch`, `library_verify`, `library_index`, `library_find`, `library_use`, `credits_export` |
 | 3D (headless Blender) | `model_create`, `model_revise`, `model_preview`, `model_check`, `texture_bake`, `lod_generate`, `rig_basic`, `render_times` |
 | Export | `export`, `asset_pull`, `export_profiles`, plus the `kiln-pull-server` entry point for other machines |
+| Browse | `kiln-library-server`: a read-only web page for browsing every asset (docs/LIBRARY_WEB.md) |
 
 ## Install (macOS)
 ```bash
@@ -33,6 +34,7 @@ The asset project (`KILN_ROOT`, by default `./kiln_project`) is a separate folde
 - [docs/SOUNDFONTS.md](docs/SOUNDFONTS.md): the music SoundFont and its license
 - [docs/RENDER_WORKERS.md](docs/RENDER_WORKERS.md): sending final renders to another machine
 - [docs/INSTALL_LINUX.md](docs/INSTALL_LINUX.md): Ubuntu 24.04 setup
+- [docs/LIBRARY_WEB.md](docs/LIBRARY_WEB.md): the asset library web page
 - `CLAUDE.md`: the review loops and automation rules Claude follows when using Kiln
 
 ## Verification status
