@@ -132,8 +132,9 @@ def load_workers(project: Project) -> list[dict]:
     data = read_json(p)
     ws = data.get("workers", []) if isinstance(data, dict) else []
     for w in ws:
-        if w.get("transport") not in ("ssh", "local") or not w.get("name"):
-            raise KilnError(f"workers.json: each worker needs a name and transport ssh|local: {w}")
+        if w.get("transport") not in ("ssh", "local", "pipe") or not w.get("name"):
+            raise KilnError(f"workers.json: each worker needs a name and transport "
+                            f"ssh|local|pipe: {w}")
     return ws
 
 
@@ -151,25 +152,52 @@ def pick_worker(project: Project, worker: str | None, purpose: str) -> dict | No
     return w
 
 
-def _ssh(host: str, cmd: str, timeout: float) -> subprocess.CompletedProcess:
-    return subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, cmd],
-                          capture_output=True, text=True, timeout=timeout)
+def _tar_dir(d: Path) -> bytes:
+    import io
+    import tarfile
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:") as tf:
+        for f in sorted(d.iterdir()):
+            if f.name != "out":
+                tf.add(f, arcname=f.name)
+    return buf.getvalue()
+
+
+def _untar_out(data: bytes, job_dir: Path) -> str:
+    import io
+    import tarfile
+
+    if (job_dir / "out").exists():
+        shutil.rmtree(job_dir / "out")
+    log = ""
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as tf:
+        for m in tf.getmembers():
+            if m.name == "worker.log":
+                log = tf.extractfile(m).read().decode(errors="replace")
+                continue
+            parts = Path(m.name).parts
+            if not parts or parts[0] != "out" or ".." in parts or not (m.isfile() or m.isdir()):
+                raise KilnError(f"Worker sent an unexpected file: {m.name!r}")
+        tf.extractall(job_dir, members=[m for m in tf.getmembers() if m.name != "worker.log"],
+                      filter="data")
+    return log
 
 
 def run_remote(project: Project, job_dir: Path, w: dict) -> dict:
-    job_id = f"kiln_{uuid.uuid4().hex[:10]}"
-    remote_dir = f"{w.get('workdir', '/tmp/kiln-jobs').rstrip('/')}/{job_id}"
-    blender = w.get("blender", "blender")
+    """transport 'ssh': one SSH session to a worker whose key is forced to run kiln-worker
+    (tar in on stdin, tar of out/ back on stdout). 'pipe': the same protocol through a local
+    command (testing). 'local': copy to a separate folder and run Blender here (testing)."""
     t0 = time.time()
     with _Queue(project.root / ".kiln" / f"worker_{w['name']}.lock") as q:
         if w["transport"] == "local":
-            rd = Path(remote_dir)
+            rd = Path(w.get("workdir", "/tmp/kiln-loopback")) / f"kiln_{uuid.uuid4().hex[:10]}"
             rd.parent.mkdir(parents=True, exist_ok=True)
             shutil.copytree(job_dir, rd)
             try:
                 proc = subprocess.run(
-                    [blender, "--background", "--factory-startup", "--python",
-                     str(rd / "runner.py"), "--", str(rd / "job.json")],
+                    [w.get("blender", find_blender()), "--background", "--factory-startup",
+                     "--python", str(rd / "runner.py"), "--", str(rd / "job.json")],
                     capture_output=True, text=True, timeout=timeout_s(), cwd=rd)
             except subprocess.TimeoutExpired as exc:
                 raise KilnError(f"Worker {w['name']} timed out.") from exc
@@ -180,30 +208,30 @@ def run_remote(project: Project, job_dir: Path, w: dict) -> dict:
             shutil.rmtree(rd, ignore_errors=True)
             out = (proc.stdout or "") + (proc.stderr or "")
         else:
-            host = w.get("host")
-            if not host:
-                raise KilnError(f"Worker {w['name']} needs a host.")
-            r = _ssh(host, f"mkdir -p {shlex.quote(remote_dir)}", 30)
-            if r.returncode:
-                raise KilnError(f"Can't reach worker {w['name']} ({host}): {r.stderr.strip()[-300:]}")
-            r = subprocess.run(["scp", "-q", "-B", "-r", f"{job_dir}/.", f"{host}:{remote_dir}/"],
-                               capture_output=True, text=True, timeout=600)
-            if r.returncode:
-                raise KilnError(f"Upload to {w['name']} failed: {r.stderr.strip()[-300:]}")
-            cmd = (f"cd {shlex.quote(remote_dir)} && {shlex.quote(blender)} --background "
-                   f"--factory-startup --python runner.py -- job.json")
+            if w["transport"] == "ssh":
+                host = w.get("host")
+                if not host:
+                    raise KilnError(f"Worker {w['name']} needs a host.")
+                cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+                       "-o", "ServerAliveInterval=30"]
+                if w.get("identity_file"):
+                    cmd += ["-i", os.path.expanduser(w["identity_file"]), "-o", "IdentitiesOnly=yes"]
+                if w.get("port"):
+                    cmd += ["-p", str(w["port"])]
+                cmd += [host, "kiln-worker"]  # the key's forced command decides what runs
+            else:  # pipe
+                cmd = list(w.get("command") or [])
+                if not cmd:
+                    raise KilnError(f"Worker {w['name']} (pipe) needs a command.")
             try:
-                r = _ssh(host, cmd, timeout_s())
+                proc = subprocess.run(cmd, input=_tar_dir(job_dir), capture_output=True,
+                                      timeout=timeout_s() + 120)
             except subprocess.TimeoutExpired as exc:
                 raise KilnError(f"Worker {w['name']} timed out.") from exc
-            out = (r.stdout or "") + (r.stderr or "")
-            if (job_dir / "out").exists():
-                shutil.rmtree(job_dir / "out")
-            r2 = subprocess.run(["scp", "-q", "-B", "-r", f"{host}:{remote_dir}/out", str(job_dir)],
-                                capture_output=True, text=True, timeout=600)
-            _ssh(host, f"rm -rf {shlex.quote(remote_dir)}", 30)
-            if r2.returncode:
-                raise KilnError(f"Download from {w['name']} failed: {r2.stderr.strip()[-300:]}")
+            if proc.returncode != 0:
+                err = proc.stderr.decode(errors="replace").strip()[-400:]
+                raise KilnError(f"Worker {w['name']} failed (exit {proc.returncode}): {err}")
+            out = _untar_out(proc.stdout, job_dir)
         res = _read_result(job_dir, out)
         res["wall_s"] = round(time.time() - t0, 3)
         res["queue_wait_s"] = round(q.waited, 3)

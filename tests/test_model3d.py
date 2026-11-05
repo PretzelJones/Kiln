@@ -156,3 +156,42 @@ def test_local_worker_transport(proj, tmp_path):
     r = ops.model_preview(proj, "crate", textured_engine="workbench", size=96, worker="loop")
     assert r["worker"] == "loop"
     assert not any((tmp_path / "worker").iterdir())  # remote job dir cleaned up
+
+
+@needs_blender
+def test_pipe_worker_protocol(proj, tmp_path):
+    """Same tar-in/tar-out protocol an SSH worker uses, through kiln-worker locally."""
+    import sys
+    exe = str(Path(sys.executable).with_name("kiln-worker"))
+    (proj.root / "workers.json").write_text(json.dumps({"workers": [
+        {"name": "pipe", "transport": "pipe", "command": [exe], "use_for": ["final"]}]}))
+    ops.model_create(proj, asset_id="crate", script=CRATE)
+    r = ops.model_preview(proj, "crate", textured_engine="workbench", size=96, worker="pipe")
+    assert r["worker"] == "pipe" and r["check_ok"] is True
+
+
+def test_worker_rejects_bad_tar(tmp_path):
+    import io, tarfile
+    from kiln.model3d.worker import _safe_extract
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:") as tf:
+        data = b"x"
+        info = tarfile.TarInfo("../../etc/evil")
+        info.size = 1
+        tf.addfile(info, io.BytesIO(data))
+    with pytest.raises(ValueError, match="refusing"):
+        _safe_extract(buf.getvalue(), tmp_path)
+
+
+def test_authorize_writes_restricted_line(tmp_path, monkeypatch):
+    from kiln.model3d import worker
+    monkeypatch.setattr(worker.Path, "home", lambda: tmp_path)
+    key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleKeyBody123 ct113-render"
+    line = worker.authorize(key, "/opt/blender/blender")
+    ak = (tmp_path / ".ssh/authorized_keys").read_text()
+    assert ak.count("ExampleKeyBody123") == 1 and line.startswith('restrict,command="KILN_BLENDER=')
+    worker.authorize(key)  # re-authorizing replaces, never duplicates
+    assert (tmp_path / ".ssh/authorized_keys").read_text().count("ExampleKeyBody123") == 1
+    assert oct((tmp_path / ".ssh/authorized_keys").stat().st_mode)[-3:] == "600"
+    with pytest.raises(SystemExit):
+        worker.authorize("rm -rf / ; ssh-ed25519 AAAA")

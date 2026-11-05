@@ -11,6 +11,7 @@ dev = ["pytest>=8"]
 [project.scripts]
 kiln-mcp = "kiln.server:main"
 kiln-pull-server = "kiln.export.serve:main"
+kiln-worker = "kiln.model3d.worker:main"
 
 [build-system]
 requires = ["hatchling"]
