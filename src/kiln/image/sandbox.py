@@ -67,6 +67,7 @@ def _bwrap_cmd(work: Path) -> list[str]:
     for d in _python_dirs():
         if d == home or home in d.parents:  # only what the home tmpfs would hide
             cmd += ["--ro-bind", str(d), str(d)]
+    cmd += ["--remount-ro", str(home)]  # the throwaway home is read-only too
     return cmd + ["--bind", str(work), str(work), "--unshare-all", "--die-with-parent",
                   "--chdir", str(work)]
 

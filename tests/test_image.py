@@ -360,3 +360,26 @@ def test_bwrap_rebinds_venv_under_home(monkeypatch, tmp_path):
                    _P(_sys.executable).parent.resolve()):
         assert any(needed == _P(b) or _P(b) in needed.parents for b in binds), needed
     assert cmd[cmd.index("--bind") + 1] == str(tmp_path)  # job dir stays writable
+
+
+
+@pytest.mark.parametrize("script", [
+    "import subprocess; subprocess.run(['/bin/echo', 'hi'])",
+    "import os\nos.system('true')",
+    "import os\nos.execv('/bin/echo', ['echo'])",
+    "import ctypes; ctypes.CDLL(None)",
+    "open('/tmp/kiln_hook_escape.txt', 'w').write('x')",
+    "import os\nos.remove('/tmp/anything')",
+])
+def test_audit_hook_blocks_on_every_platform(script):
+    """The runner's audit hook alone must stop these, whatever the OS sandbox does."""
+    with pytest.raises(KilnError, match="blocked in the Kiln sandbox|PermissionError"):
+        sandbox.run_pillow_script(script + "\nresult = new_canvas()", width=4, height=4,
+                                  frames=1, seed=0, palette=[], timeout=5)
+
+
+def test_bwrap_remounts_home_readonly(tmp_path):
+    cmd = sandbox._bwrap_cmd(tmp_path)
+    home = str(sandbox.Path.home().resolve())
+    assert cmd.index("--remount-ro") > cmd.index("--tmpfs", cmd.index("/tmp") + 1)
+    assert cmd[cmd.index("--remount-ro") + 1] == home

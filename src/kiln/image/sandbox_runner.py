@@ -22,6 +22,35 @@ import random  # noqa: E402
 from PIL import Image, ImageChops, ImageDraw, ImageFilter  # noqa: E402
 
 
+_BLOCKED_EVENTS = ("subprocess.Popen", "os.system", "os.exec", "os.posix_spawn", "os.spawn",
+                   "os.fork", "os.forkpty", "pty.spawn", "ctypes.dlopen", "ctypes.dlsym",
+                   "ctypes.cdata", "_ctypes", "socket.", "os.kill", "os.putenv")
+_WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC
+
+
+def _lock_down(work: str) -> None:
+    """Audit hook installed right before the user script runs (defense in depth on top of
+    sandbox-exec / bubblewrap): no new processes, no native code, no sockets, and no writes
+    outside the job folder. Hooks can't be removed once added."""
+    def hook(event, args):
+        if event.startswith(_BLOCKED_EVENTS):
+            raise PermissionError(f"blocked in the Kiln sandbox: {event}")
+        if event == "open" and args:
+            path, mode, flags = (list(args) + [None, None])[:3]
+            writing = (isinstance(mode, str) and any(c in mode for c in "wax+")) or (
+                isinstance(flags, int) and flags & _WRITE_FLAGS)
+            if writing and isinstance(path, (str, bytes, os.PathLike)):
+                real = os.path.realpath(os.fsdecode(path))
+                if real != work and not real.startswith(work + os.sep):
+                    raise PermissionError(f"blocked in the Kiln sandbox: write to {real}")
+        if event in ("os.remove", "os.rename", "os.rmdir", "os.mkdir", "os.chmod", "os.symlink",
+                     "os.link", "shutil.rmtree") and args:
+            real = os.path.realpath(os.fsdecode(args[0]))
+            if real != work and not real.startswith(work + os.sep):
+                raise PermissionError(f"blocked in the Kiln sandbox: {event} {real}")
+    sys.addaudithook(hook)
+
+
 def main(work: str) -> None:
     os.chdir(work)
     job = json.load(open("job.json"))
@@ -36,6 +65,7 @@ def main(work: str) -> None:
     }
     random.seed(job["seed"])
     code = compile(open("script.py", encoding="utf-8").read(), "script.py", "exec")
+    _lock_down(os.path.realpath(work))
     exec(code, g)
     if callable(g.get("render")):
         frames = [g["render"](i) for i in range(N)]

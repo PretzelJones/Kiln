@@ -12,7 +12,7 @@ sudo apt install -y python3 python3-venv python3-dev git curl \
 ```
 - `ffmpeg`: CAF and M4A output for the `ios_native` profile.
 - `fluidsynth`: music rendering.
-- `bubblewrap`: sandbox for Pillow drawing scripts. It needs unprivileged user namespaces. In an LXC/Proxmox container, enable nesting (`features: nesting=1`). Without it, Kiln falls back to a timeout plus resource limits and `sandbox.isolation()` reports `timeout+rlimits only`.
+- `bubblewrap`: sandbox for Pillow drawing scripts (read-only root, read-only throwaway home, no network, only the job folder writable). On every OS, the script runner also adds a Python audit hook that refuses process launches, native code (`ctypes`), sockets, and writes outside the job folder. A seccomp execve filter isn't used, because bubblewrap would apply it before its own exec of Python. It needs unprivileged user namespaces. In an LXC/Proxmox container, enable nesting (`features: nesting=1`). Without it, Kiln falls back to a timeout plus resource limits and `sandbox.isolation()` reports `timeout+rlimits only`.
 - The `lib*` packages let headless Blender start and render. Ubuntu's own `blender` package is too old, so use the official build below.
 
 ## 2. Blender 5.2 LTS (official build)
