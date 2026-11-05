@@ -16,6 +16,13 @@ Research done on 2026-11-04. Where an official page couldn't be read (404 or Jav
 | Music (loop) | Ogg Vorbis + `.import` with `loop=true` | Ogg + `.loop.json` | AAC `.m4a` (`afconvert -f m4af -d aac`) + `.loop.json` | WAV + `.loop.json` |
 | Model | `.glb` | `.fbx` + `.glb` | `.usdz` (+ one `<id>_<action>.usdz` per animation) | `.glb` |
 
+## android
+- Images: PNG per density bucket in `app/src/main/res/drawable-{mdpi,xhdpi,xxhdpi,xxxhdpi}/` (1x/2x/3x/4x, nearest-neighbour).
+- Animations: an `AnimationDrawable` (`res/drawable/<id>_anim.xml`).
+- Audio: OGG in `res/raw/`.
+- glTF models and loop/animation JSON: in `app/src/main/assets/kiln/`.
+- **Verified:** aapt2 35.0.0 compiled and linked the resources against android-36.1 (`drawable/<id>_0…`, `drawable/<id>_anim`, `raw/<id>`). Not yet run in an app.
+
 ## Texture rules (per profile, in its `texture` block)
 - `max_size`: larger images are downscaled (nearest for pixel art), with a warning in the report.
 - `power_of_two` / `multiple_of`: images are padded with transparency on the right and bottom, never scaled, so frame rectangles stay valid. `generic` pads to power-of-two (and multiples of 4 for block compression). The others don't need it.

@@ -1,0 +1,13 @@
+{
+  "name": "android",
+  "engine": "Android (native: Views / Jetpack Compose)",
+  "description": "PNG in density buckets (mdpi 1x, xhdpi 2x, xxhdpi 3x, xxxhdpi 4x; nearest-neighbour for pixel art), animations as AnimationDrawable XML, OGG audio in res/raw, glTF models and loop/animation data in assets/kiln.",
+  "project_root": "the Android project root (the folder with settings.gradle)",
+  "paths": {"res": "app/src/main/res", "assets": "app/src/main/assets/kiln"},
+  "texture": {"max_size": 4096, "power_of_two": false, "multiple_of": 1, "mipmaps_2d": false, "mipmaps_3d": true},
+  "image": {"format": "android_res", "densities": {"mdpi": 1, "xhdpi": 2, "xxhdpi": 3, "xxxhdpi": 4}},
+  "animation": {"format": "animation_list"},
+  "model": {"formats": ["glb"]},
+  "audio": {"sfx": "ogg", "music": "ogg", "loop_metadata": "json"},
+  "ktx2": null
+}

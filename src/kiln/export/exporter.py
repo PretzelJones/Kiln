@@ -312,6 +312,34 @@ def _image_files(p: Project, e: AssetEntry, prof: dict, notes: list[str]) -> dic
                 json.dumps(meta, indent=2).encode()
         return files
 
+    if fmt == "android_res":
+        res = prof["paths"]["res"]
+        dens = img_cfg.get("densities", {"mdpi": 1, "xhdpi": 2, "xxhdpi": 3, "xxxhdpi": 4})
+        if animated or e.type == "tile":
+            items = list(zip(names, frames))
+        elif e.type == "background":
+            items = [(e.id, sheet)]
+            for lname, lrel in layers:
+                with Image.open(p.abs(lrel)) as li:
+                    items.append((f"{e.id}_{lname}", li.convert("RGBA").copy()))
+        else:
+            items = [(e.id, frames[0])]
+        for name, img in items:
+            for folder, k in dens.items():
+                files[f"{res}/drawable-{folder}/{name}.png"] = _png(scale_nearest(img, int(k)))
+        if animated:  # native AnimationDrawable: R.drawable.<id>_anim
+            rows = "\n".join(f'    <item android:drawable="@drawable/{n}" android:duration="{d}" />'
+                             for n, d in zip(names, durations))
+            files[f"{res}/drawable/{e.id}_anim.xml"] = (
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<animation-list xmlns:android="http://schemas.android.com/apk/res/android"\n'
+                f'    android:oneshot="false">\n{rows}\n</animation-list>\n').encode()
+            files[f"{prof['paths']['assets']}/{e.id}.animation.json"] = json.dumps(
+                {"frames": names, "durations_ms": durations,
+                 "note": "Pixel art: draw with filtering off (Compose: FilterQuality.None; "
+                         "Views: BitmapDrawable.setFilterBitmap(false))."}, indent=2).encode()
+        return files
+
     base = prof["paths"].get(e.type, prof["paths"].get("sprite"))
     out_sheet = fit_texture(sheet, tex, True, notes, e.id)
     mip = bool(tex.get("mipmaps_2d"))
@@ -392,7 +420,7 @@ def _audio_files(p: Project, e: AssetEntry, prof: dict, notes: list[str]) -> dic
     files = {}
     kind = "music" if e.type == "music" else "sfx"
     fmt = prof["audio"][kind]
-    base = prof["paths"][kind]
+    base = prof["paths"].get(kind) or f"{prof['paths']['res']}/raw"  # android: res/raw
     if e.type == "music" and e.master.endswith(".mid"):
         wav = p.abs(f"exports/music/{e.id}.wav")
         if not wav.is_file() or e.dimensions.get("rendered_revision") != e.current_revision:
@@ -422,8 +450,9 @@ def _audio_files(p: Project, e: AssetEntry, prof: dict, notes: list[str]) -> dic
             files[rel + ".import"] = _godot_ogg_import(True, 0.0).encode()
             if "intro_file" in loop:
                 files[f"{base}/{loop['intro_file']}.import"] = _godot_ogg_import(False, 0.0).encode()
-        else:
-            files[f"{base}/{e.id}.loop.json"] = json.dumps(loop, indent=2).encode()
+        else:  # res/raw only takes plain resource files, so loop data goes to assets
+            meta_dir = prof["paths"].get("assets", base)
+            files[f"{meta_dir}/{e.id}.loop.json"] = json.dumps(loop, indent=2).encode()
     elif fmt == "wav" and prof["audio"].get("loop_metadata") == "godot_import":
         files[rel + ".import"] = _godot_wav_import().encode()
     return files
@@ -431,7 +460,7 @@ def _audio_files(p: Project, e: AssetEntry, prof: dict, notes: list[str]) -> dic
 
 def _model_files(p: Project, e: AssetEntry, prof: dict, notes: list[str]) -> dict[str, bytes]:
     files = {}
-    base = prof["paths"]["model"]
+    base = prof["paths"].get("model") or f"{prof['paths']['assets']}/models"
     fmts = prof["model"]["formats"]
     glb = next((r for r in e.parts if r.endswith(f"/{e.id}.glb")), None)
     if e.master.endswith((".glb", ".gltf")) and not glb:

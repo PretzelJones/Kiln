@@ -198,3 +198,25 @@ def test_unity_meta_matches_reference_structure(proj):
     assert len(set(re.findall(r"spriteID: ([0-9a-f]{32})", meta))) == 4  # 3 sprites + sheet
     # rects are bottom-origin: a 4px-tall sheet with full-height frames has y = 0
     assert re.findall(r"^        y: (\d+)$", meta, re.M) == ["0", "0", "0"]
+
+
+
+def test_android_export(proj):
+    r = exporter.export(proj, "android", asset_ids=["blob", "beep"])
+    root = proj.root / "exports/android"
+    with Image.open(root / "app/src/main/res/drawable-xxxhdpi/blob_1.png") as im:
+        assert im.size == (16, 16)  # 4x of 4x4, nearest
+    xml = (root / "app/src/main/res/drawable/blob_anim.xml").read_text()
+    assert "<animation-list" in xml and 'android:duration="200"' in xml
+    assert (root / "app/src/main/res/raw/beep.ogg").read_bytes()[:4] == b"OggS"
+    for f in root.rglob("*"):  # Android resource names: lowercase letters, digits, underscore
+        if "res/" in f.as_posix() and f.is_file():
+            import re
+            assert re.fullmatch(r"[a-z][a-z0-9_]*", f.stem), f.name
+    assert not r["skipped"]
+
+
+def test_server_instructions_carry_the_rules():
+    from kiln.server import KILN_INSTRUCTIONS
+    for phrase in ("library_find", "asset_pull", "shasum", "Never delete", "ios_native", "android"):
+        assert phrase in KILN_INSTRUCTIONS

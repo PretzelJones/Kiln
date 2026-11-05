@@ -24,13 +24,34 @@ from .util import KilnError
 
 log = logging.getLogger("kiln")  # logging goes to stderr; stdout is the MCP wire
 
-mcp = MCPServer(
-    "kiln",
-    instructions=(
-        "Kiln manages a game asset project: a manifest (assets.json), a style guide "
-        "(style.json) and per-asset revision history. Call project_status first."
-    ),
-)
+KILN_INSTRUCTIONS = """Kiln is the game-asset pipeline: art, sound effects, music and 3D models, with revision \
+history, a CC0 library, and exports for game engines and apps. Call project_status first.
+
+MAKING ASSETS
+- Check the library first (library_find). If a CC0 asset fits, library_use it (import). If not, generate an \
+original: sprite_create, tileset_create, background_create, sfx_create, music_compose then music_render, \
+model_create.
+- Review before showing the user. Images: view the preview PNG and run palette_check; fix silhouette, \
+readability at 1x, palette and top-left lighting. Sounds: you can't hear, so read sfx_analyze (clipping, clicks, \
+length, muddy low end, loudness) and fix what the numbers show. 3D: view the preview sheet and model_check. \
+Revise at most 3 times, then report.
+- Only the user judges how sounds actually sound and gives final art-style approval. Decide everything else \
+yourself. New assets stay needs_review until the user approves them.
+
+PUTTING ASSETS IN THE USER'S PROJECT
+- Pick the export profile from the project: ios_native (Xcode/Swift), android (Gradle app), godot (project.godot), \
+unity (Assets/ + ProjectSettings/), generic (custom engines). export(profile, asset_ids or tag).
+- Then asset_pull(profile, since=<pulled_at from the record file>). Targets are relative to the profile's \
+project_root: ios_native = the app source folder holding Assets.xcassets; android/godot/unity = the project root. \
+For each file: mkdir -p its folder, curl -fsSL -o <target> "<url>", and check shasum -a 256 equals sha256 (on a \
+mismatch delete that file and stop).
+- Record every file written (target, sha256, asset id, revision) plus pulled_at in the payload's record_file.
+- Never delete or overwrite files Kiln did not create. Only files in the record are Kiln's; if a target exists \
+and isn't in the record, skip it and tell the user.
+- Pixel art: draw with filtering off (SwiftUI Image(...).interpolation(.none); SpriteKit .nearest; Compose \
+FilterQuality.None; Godot nearest texture filter)."""
+
+mcp = MCPServer("kiln", instructions=KILN_INSTRUCTIONS)
 
 
 def _project() -> Project:
