@@ -144,7 +144,7 @@ def test_type_folders(proj: Project):
 
 def test_unknown_type(proj):
     with pytest.raises(KilnError, match="Unknown asset type"):
-        gen(proj, type="video")
+        gen(proj, type="hologram")
 
 
 def test_collision_rejected_without_overwrite(proj: Project):
@@ -299,7 +299,7 @@ def test_list_and_filter(proj: Project):
     with pytest.raises(KilnError):
         proj.list_assets("color:red")
     with pytest.raises(KilnError):
-        proj.list_assets("type:video")
+        proj.list_assets("type:hologram")
 
 
 def test_status(proj: Project):

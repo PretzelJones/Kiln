@@ -36,6 +36,8 @@ conic-gradient(var(--checker-a) 25%,var(--checker-b) 0 50%,var(--checker-a) 0 75
 .thumb.plain{background:var(--chip)}
 .thumb img,.thumb .anim{image-rendering:pixelated;image-rendering:crisp-edges;max-width:100%;max-height:100%}
 .thumb img.smooth{image-rendering:auto;width:100%;height:100%;object-fit:cover}
+.thumb{position:relative}.thumb .play{position:absolute;right:8px;bottom:8px;background:rgba(0,0,0,.6);color:#fff;border-radius:99px;
+padding:2px 9px;font-size:13px;pointer-events:none}
 .thumb .audio{width:100%;padding:0 12px}.thumb audio{width:100%}
 .meta{padding:10px 12px 12px;display:flex;flex-direction:column;gap:6px}
 .id{font-weight:650;word-break:break-all;font-size:14px}
@@ -57,7 +59,10 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
 .big{display:flex;justify-content:center;align-items:center;min-height:200px;border-radius:12px;padding:10px;background:
 conic-gradient(var(--checker-a) 25%,var(--checker-b) 0 50%,var(--checker-a) 0 75%,var(--checker-b) 0) 0 0/16px 16px}
 .big img{image-rendering:pixelated;max-width:100%;max-height:420px}
-.big audio{width:100%}model-viewer{width:100%;height:380px;background:var(--chip);border-radius:12px}
+.big audio{width:100%}.big video{max-width:100%;max-height:420px;border-radius:8px;background:#000}
+.refs{display:flex;gap:10px;flex-wrap:wrap}.refs a{display:flex;flex-direction:column;gap:3px;width:112px;text-decoration:none;color:var(--ink);font-size:12px}
+.refs a span{word-break:break-all;line-height:1.2}
+.refs img,.refs .noimg{width:112px;height:78px;object-fit:cover;border-radius:8px;background:var(--chip)}.refs small{color:var(--muted)}model-viewer{width:100%;height:380px;background:var(--chip);border-radius:12px}
 .pull{background:var(--chip);border:1px dashed var(--line);border-radius:12px;padding:12px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .pull code{font:13px ui-monospace,Menlo,monospace;word-break:break-all}
 table{border-collapse:collapse;width:100%;font-size:13px}td,th{padding:5px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
@@ -84,7 +89,8 @@ th{color:var(--muted);font-weight:600;width:130px}a{color:var(--accent)}
 const $ = s => document.querySelector(s);
 const esc = t => String(t ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const state = {section: "all", project: "", tags: new Set(), q: "", data: null};
-const WIDE = new Set(["sfx", "music", "samples", "models"]);
+const WIDE = new Set(["sfx", "music", "samples", "models", "videos", "clips"]);
+const SMOOTH = new Set(["models", "videos", "clips"]);
 
 function copyText(text, btn) {
   // http://<lan-name> isn't a secure context, so navigator.clipboard may be missing: fall back.
@@ -134,8 +140,8 @@ function thumbHtml(a) {
   if (a.section === "animations") return `<div class="thumb"><div class="anim" data-a="${esc(a.project)}/${esc(a.id)}"></div></div>`;
   if (a.audio) return `<div class="thumb plain"><div class="audio"><audio controls preload="none" ${a.loop ? "loop" : ""} src="${a.audio}"></audio></div></div>`;
   const src = a.section === "models" ? (a.thumb || a.preview) : (a.image || a.preview);
-  const cls = a.section === "models" ? "smooth" : "";
-  return `<div class="thumb ${a.section === "models" ? "plain" : ""}">${src ? `<img class="${cls}" loading="lazy" decoding="async" alt="${esc(a.id)}" src="${src}">` : ""}</div>`;
+  const cls = SMOOTH.has(a.section) ? "smooth" : "";
+  return `<div class="thumb ${cls ? "plain" : ""}">${src ? `<img class="${cls}" loading="lazy" decoding="async" alt="${esc(a.id)}" src="${src}">` : ""}${a.section === "videos" ? '<span class="play">▶</span>' : ""}</div>`;
 }
 function cardHtml(a) {
   const d = a.dimensions, bits = [];
@@ -197,6 +203,8 @@ async function openDetail(project, id) {
   let media = "";
   if (a.section === "models" && a.glb) { loadModelViewer(); media = `<model-viewer src="${a.glb}" camera-controls auto-rotate shadow-intensity="1" alt="${esc(a.id)}"></model-viewer>`
       + (a.preview ? `<div class="big" style="margin-top:10px"><img style="image-rendering:auto" src="${a.preview}" alt="turntable"></div>` : ""); }
+  else if (a.section === "videos" && a.video) media = `<div class="big" style="background:var(--chip)"><video controls preload="metadata" playsinline ${a.poster ? `poster="${a.poster}"` : ""} src="${a.video}"></video></div>`;
+  else if (a.section === "clips") media = a.preview ? `<div class="big"><img style="image-rendering:auto" src="${a.preview}" alt="curves"></div>` : "";
   else if (a.audio) media = `<div class="big"><audio controls preload="metadata" ${a.loop ? "loop" : ""} src="${a.audio}"></audio></div>` + (a.preview ? `<div class="big" style="margin-top:10px"><img style="image-rendering:auto" src="${a.preview}" alt="analysis"></div>` : "");
   else if (a.section === "animations") media = `<div class="big"><div class="anim" data-a="${esc(a.project)}/${esc(a.id)}"></div></div>` + (a.preview ? `<div class="big" style="margin-top:10px"><img style="image-rendering:auto" src="${a.preview}" alt="preview sheet"></div>` : "");
   else media = `<div class="big"><img src="${a.image || a.preview}" alt="${esc(a.id)}"></div>` + (a.preview && a.image ? `<div class="big" style="margin-top:10px"><img style="image-rendering:auto" src="${a.preview}" alt="preview sheet"></div>` : "");
@@ -205,6 +213,8 @@ async function openDetail(project, id) {
     ["Description", a.description || "—"], ["Status", a.needs_review ? "needs review" : "approved"]];
   if (d.width) rows.push(["Size", `${d.width}×${d.height}` + (d.frames > 1 ? `, ${d.frames} frames` : "")]);
   if (d.duration_s) rows.push(["Duration", fmtDur(d.duration_s)]);
+  if (d.fps) rows.push(["FPS", d.fps]);
+  if (a.section === "clips" && d.frames) rows.push(["Frames", d.frames]);
   if (d.tris) rows.push(["Triangles", d.tris]);
   if (d.dimensions_m) rows.push(["Size (m)", d.dimensions_m.join(" × ")]);
   const c = a.credits, cr = [];
@@ -213,9 +223,13 @@ async function openDetail(project, id) {
   if (c.source_url) cr.push(["Source", `<a href="${esc(c.source_url)}" rel="noopener noreferrer" target="_blank">${esc(c.source_url)}</a>`]);
   if (c.soundfont) cr.push(["Credit", c.soundfont]);
   if (c.notes) cr.push(["Notes", c.notes]);
+  const refCard = (r, label) => `<a href="#" onclick="openDetail('${esc(r.project)}','${esc(r.id)}');return false" title="${esc(r.id)}">${r.thumb ? `<img loading="lazy" src="${r.thumb}" alt="${esc(r.id)}">` : '<div class="noimg"></div>'}<span>${esc(r.id)}</span><small>${esc(label)}</small></a>`;
+  const roleLabel = {models: "model", animations: "animation", sounds: "sound", images: "image"};
   const say = a.pull.say;
   dlg.innerHTML = `<div class="dhead"><h2>${esc(a.id)}</h2><button class="copy" data-copy="${esc(a.id)}">Copy ID</button><button class="x" onclick="this.closest('dialog').close()">Close</button></div>
   <div class="dbody">${media}
+    ${a.uses && a.uses.length ? `<section><h3>Shown in this video</h3><div class="refs">${a.uses.map(r => refCard(r, roleLabel[r.role] || r.role)).join("")}</div></section>` : ""}
+    ${a.seen_in && a.seen_in.length ? `<section><h3>See it in action</h3><div class="refs">${a.seen_in.map(r => refCard(r, "video")).join("")}</div></section>` : ""}
     <section><h3>Pull into your app</h3><div class="pull"><code>${esc(say)}</code><button class="copy" data-copy="${esc(say)}">Copy</button></div>
       <div class="sub" style="margin-top:6px">Tell Claude Code this in your app's session. Kiln project: <b>${esc(a.pull.project)}</b>.</div></section>
     <section><h3>Details</h3><table>${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join("")}</table></section>

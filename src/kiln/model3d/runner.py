@@ -823,6 +823,16 @@ def run_rig():
             for fc in _fcurves(act):
                 for kp in fc.keyframe_points:
                     kp.interpolation = "LINEAR"
+        elif name in ("bounce", "bounce_spin") and kind in ("spin", "static"):
+            # two hops over 48 frames; bounce_spin also turns one full revolution (linear)
+            for fr in range(1, 50, 2):
+                hop = abs(math.sin(math.pi * (fr - 1) / 24.0))
+                # the root bone points up the world Z axis, so its local Y is vertical
+                _key_bone(arm, "root", fr, loc=(0, 0.3 * size * hop, 0),
+                          rot=(0, 2 * math.pi * (fr - 1) / 48.0 if name == "bounce_spin" else 0.0, 0))
+            for fc in _fcurves(act):
+                for kp in fc.keyframe_points:
+                    kp.interpolation = "LINEAR"
         elif name == "idle":
             if kind == "biped":
                 for fr, t in ((1, 0), (25, 1), (49, 0)):

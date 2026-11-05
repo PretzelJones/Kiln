@@ -88,7 +88,8 @@ def test_listing_sections_counts_and_cards(server):
     assert s == 200 and set(data["projects"]) == {"game_a", "game_b"}
     counts = {x["key"]: x["count"] for x in data["sections"]}
     assert counts == {"sprites": 2, "animations": 1, "ui": 0, "tilesets": 1, "backgrounds": 1,
-                      "textures": 0, "sfx": 3, "music": 1, "samples": 0, "models": 1}
+                      "textures": 0, "sfx": 3, "music": 1, "samples": 0, "models": 1,
+                      "clips": 0, "videos": 0}
     by = {(a["project"], a["id"]): a for a in data["assets"]}
     assert by[("game_a", "hero_run")]["section"] == "animations"
     assert by[("game_a", "hero_run")]["image"].startswith("/f/game_a/art/sprites/")

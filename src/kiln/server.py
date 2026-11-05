@@ -9,6 +9,7 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver import Image
 from mcp.server.mcpserver.exceptions import ToolError
 
+from . import media
 from .audio import ops as sfx
 from .audio import samples as smp
 from .music import ops as mus
@@ -35,6 +36,9 @@ model_create.
 readability at 1x, palette and top-left lighting. Sounds: you can't hear, so read sfx_analyze (clipping, clicks, \
 length, muddy low end, loudness) and fix what the numbers show. 3D: view the preview sheet and model_check. \
 Revise at most 3 times, then report.
+- Save every animation you make as its own asset (animation_register), and every video you render \
+with video_register, linked to the models, animations, sounds and images it shows, so the library \
+page can show each of them in action.
 - Only the user judges how sounds actually sound and gives final art-style approval. Decide everything else \
 yourself. New assets stay needs_review until the user approves them.
 - Match model effort to the task (a heuristic, not a measured gain). Keep your default model for simple work: \
@@ -116,6 +120,8 @@ def asset_info(asset_id: str) -> dict:
     d["files_present"] = {
         k: p.abs(getattr(e, k)).is_file() for k in ("master", "source_spec", "preview")
     }
+    if e.type != "video":
+        d["linked_videos"] = [v.id for v in p.videos_using(asset_id)]
     return d
 
 
@@ -559,6 +565,31 @@ def credits_export() -> dict:
     license, which assets use it), imported samples, the SoundFont credit if music was rendered,
     and packs used only as style references."""
     return _wrap(libuse.credits_export, _project())
+
+
+# ---- animation clips and videos ---------------------------------------------------------------
+
+@mcp.tool()
+def animation_register(asset_id: str, clip: dict, tags: list[str] | None = None,
+                       description: str = "", overwrite: bool = False) -> dict:
+    """Store a reusable animation clip as its own asset (animations/<id>.json) with a curve chart
+    as preview. clip: {"fps": 24, "frames": 49, "loop": true, "curves": {"<channel>": [[frame,
+    value], ...]}, "units": {...}, "applies_to": [...], "realized_by": {...}}. Channels are plain
+    numbers over frames (e.g. lift as a fraction of model size, yaw_turns) so 3D rigs, sprites and
+    videos can all read them. Store every animation you make this way, not only inside a model."""
+    return _wrap(media.animation_register, _project(), asset_id, clip, tags, description, overwrite)
+
+
+@mcp.tool()
+def video_register(asset_id: str, file_path: str, links: dict | None = None, poster: str | None = None,
+                   tags: list[str] | None = None, description: str = "", render: dict | None = None,
+                   overwrite: bool = False) -> dict:
+    """Store an mp4/webm as a video asset and link it to what it shows. links: {"models": [ids],
+    "animations": [ids], "sounds": [ids], "images": [ids]}; ids must exist. The library page
+    lists the video on every linked asset and the linked assets on the video. poster: optional
+    png (default: the middle frame). render: optional notes such as engine and machine."""
+    return _wrap(media.video_register, _project(), asset_id, file_path, links, poster, tags,
+                 description, render, overwrite)
 
 
 # ---- 3D (Blender, headless) ----------------------------------------------------------------

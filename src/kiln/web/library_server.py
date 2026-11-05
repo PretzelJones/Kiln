@@ -26,16 +26,19 @@ DEFAULT_PORT = 47655
 STATIC = Path(__file__).resolve().parent / "static"
 PROJECT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 # Top-level project folders whose files may be downloaded (everything an asset points at).
-SERVE_DIRS = {"art", "audio", "textures", "models", "previews", "exports", "history"}
+SERVE_DIRS = {"art", "audio", "textures", "models", "animations", "videos", "previews", "exports",
+              "history"}
 MIME = {".glb": "model/gltf-binary", ".gltf": "model/gltf+json", ".ogg": "audio/ogg",
         ".wav": "audio/wav", ".m4a": "audio/mp4", ".caf": "audio/x-caf", ".mid": "audio/midi",
         ".json": "application/json", ".blend": "application/octet-stream",
-        ".js": "text/javascript", ".png": "image/png", ".gif": "image/gif"}
+        ".js": "text/javascript", ".png": "image/png", ".gif": "image/gif",
+        ".mp4": "video/mp4", ".webm": "video/webm"}
 
 SECTIONS = [  # (key, label) in display order; assets map to exactly one
     ("sprites", "Sprites"), ("animations", "Animations"), ("ui", "UI"), ("tilesets", "Tilesets"),
     ("backgrounds", "Backgrounds"), ("textures", "Textures"), ("sfx", "Sound effects"),
     ("music", "Music"), ("samples", "Samples"), ("models", "3D models"),
+    ("clips", "Animation clips"), ("videos", "Videos"),
 ]
 
 
@@ -44,7 +47,8 @@ def section_of(entry: dict) -> str:
     if t == "sprite":
         return "animations" if entry.get("dimensions", {}).get("frames", 1) > 1 else "sprites"
     return {"ui": "ui", "tile": "tilesets", "background": "backgrounds", "texture": "textures",
-            "sfx": "sfx", "music": "music", "sample": "samples", "model": "models"}.get(t, "sprites")
+            "sfx": "sfx", "music": "music", "sample": "samples", "model": "models",
+            "animation": "clips", "video": "videos"}.get(t, "sprites")
 
 
 class Library:
@@ -96,7 +100,7 @@ class Library:
              "license": e.get("license"), "dimensions": {
                  k: d[k] for k in ("width", "height", "frames", "durations_ms", "tile_size",
                                    "columns", "rows", "count", "duration_s", "tris", "key",
-                                   "tempo", "loop_seconds", "dimensions_m") if k in d},
+                                   "tempo", "loop_seconds", "dimensions_m", "fps") if k in d},
              "preview": self._url(key, e.get("preview"))}
         master = e.get("master")
         if sec in ("sprites", "animations", "ui", "tilesets", "backgrounds", "textures"):
@@ -120,7 +124,17 @@ class Library:
                 glb = master
             c["glb"] = self._url(key, glb)
             c["thumb"] = f"/thumb/{urllib.parse.quote(key)}/{urllib.parse.quote(e['id'])}"
+        elif sec == "videos":
+            c["video"] = self._url(key, master)
+            c["poster"] = self._url(key, e.get("preview"))
         return c
+
+    def _ref(self, key: str, e: dict) -> dict:
+        """A compact reference to an asset, for the links shown on videos and on linked assets."""
+        c = self.card(key, e)
+        thumb = c.get("thumb") or c.get("image") if c["section"] != "clips" else None
+        return {"project": key, "id": e["id"], "type": e["type"], "section": c["section"],
+                "thumb": thumb or c.get("poster") or c.get("preview")}
 
     def _url(self, key: str, rel: str | None) -> str | None:
         if not rel:
@@ -191,9 +205,22 @@ class Library:
             credits["soundfont"] = ("Rendered with MuseScore_General (MIT): FluidR3 by Frank Wen, "
                                     "FluidR3Mono by Michael Cowgill, adaptation by S. Christian Collins")
         card = self.card(key, e)
+        uses = []  # for a video: what it shows (missing ids are skipped)
+        for role, ids in (e.get("links") or {}).items():
+            for aid in ids:
+                t = m.get("assets", {}).get(aid)
+                if t is not None:
+                    uses.append({"role": role, **self._ref(key, t)})
+        seen_in = [self._ref(key, v) for v in m.get("assets", {}).values()
+                   if v.get("type") == "video"
+                   and any(asset_id in ids for ids in (v.get("links") or {}).values())]
         revs = [{"revision": r.get("revision"), "created": r.get("created"), "note": r.get("note", ""),
                  "preview": self._url(key, r.get("preview"))} for r in e.get("revisions", [])]
         return {**card, "files": files, "variations": variations, "credits": credits,
+                "uses": uses, "seen_in": seen_in,
+                "clip": ({k: spec[k] for k in ("fps", "frames", "loop", "units", "applies_to",
+                                               "realized_by") if k in spec}
+                         if e.get("type") == "animation" else None),
                 "revisions": revs, "reviews": e.get("reviews", []),
                 "notes": e.get("notes", ""), "source_spec_kind": spec.get("kind"),
                 "pull": {"say": f"pull kiln asset {asset_id} into the app",

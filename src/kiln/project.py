@@ -35,7 +35,7 @@ from .util import (
 
 FOLDERS = [
     "art/sprites", "art/tiles", "art/ui", "art/backgrounds",
-    "textures", "models",
+    "textures", "models", "animations", "videos",
     "audio/sfx", "audio/music", "audio/samples",
     "library", "previews", "exports", "history",
 ]
@@ -47,6 +47,8 @@ TYPE_FOLDERS = {
     "background": "art/backgrounds",
     "texture": "textures",
     "model": "models",
+    "animation": "animations",
+    "video": "videos",
     "sfx": "audio/sfx",
     "music": "audio/music",
     "sample": "audio/samples",
@@ -59,7 +61,7 @@ DEFAULT_ROOT = "./kiln_project"
 # Fields restored from a revision snapshot on revert.
 SNAPSHOT_FIELDS = (
     "category", "description", "seed", "tags", "dimensions", "license", "source_url", "notes",
-    "needs_review",
+    "needs_review", "links",
 )
 
 PART_RE = re.compile(r"^[a-z0-9][a-z0-9_]*\.[a-z0-9]+$")
@@ -111,6 +113,7 @@ class AssetEntry:
     needs_review: bool = True
     parts: list[str] = field(default_factory=list)
     reviews: list[dict[str, Any]] = field(default_factory=list)
+    links: dict[str, list[str]] = field(default_factory=dict)  # videos: role -> asset ids used
     created: str = ""
     updated: str = ""
 
@@ -214,6 +217,11 @@ class Project:
         return sorted((e for e in entries if pred(e)), key=lambda e: (e.type, e.id))
 
     # ---- history -----------------------------------------------------------
+    def videos_using(self, asset_id: str) -> list[AssetEntry]:
+        """Videos whose links include this asset (the reverse of a video's `links`)."""
+        return [e for e in self.list_assets()
+                if e.type == "video" and any(asset_id in ids for ids in e.links.values())]
+
     def history_dir(self, asset_id: str) -> Path:
         return self.root / "history" / asset_id
 
@@ -250,6 +258,7 @@ class Project:
         source_url: str = "",
         parts: dict[str, bytes] | None = None,
         revision_note: str = "",
+        links: dict[str, list[str]] | None = None,
     ) -> AssetEntry:
         """The one write path every generator uses.
 
@@ -315,6 +324,7 @@ class Project:
                 source_url=source_url,
                 notes=notes,
                 needs_review=needs_review,
+                links={k: list(v) for k, v in (links or {}).items()},
                 parts=[self.rel(live_parts / n) for n in sorted(parts)],
                 created=existing.created if existing else ts,
                 updated=ts,

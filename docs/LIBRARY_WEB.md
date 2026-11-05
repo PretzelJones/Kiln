@@ -33,7 +33,7 @@ WantedBy=multi-user.target
 - Storage is local to the machine. Nothing is copied, indexed or written; the manifest is re-read when `assets.json` changes.
 
 ## What's shown
-Tabs with counts (empty ones hidden): Sprites, Animations (sprites with more than one frame, playing at their real frame timings), UI, Tilesets, Backgrounds, Textures, Sound effects, Music (looping player), Samples, 3D models. Search box (id, tag, description, category), project filter, tag chips. Cards show the preview (crisp pixel art), id, project, size or duration, date, tags, a "needs review" badge and a **Copy ID** button.
+Tabs with counts (empty ones hidden): Sprites, Animations (sprites with more than one frame, playing at their real frame timings), UI, Tilesets, Backgrounds, Textures, Sound effects, Music (looping player), Samples, 3D models. Animation clips (reusable curves, shown as a chart) and Videos (a player). Videos are linked to what they show: a video's detail lists its models, animations, sounds and images, and each of those assets lists the videos that use it under "See it in action". Links are made with the `video_register` tool. Search box (id, tag, description, category), project filter, tag chips. Cards show the preview (crisp pixel art), id, project, size or duration, date, tags, a "needs review" badge and a **Copy ID** button.
 
 Click a card for the detail view: media (audio player, a `<model-viewer>` that spins the `.glb`, animation, preview sheet), metadata, license and credits for library imports (pack, author, source URL, commit), variations, revisions, every downloadable file, and the text to say to Claude: `pull kiln asset <id> into the app`.
 
