@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -151,32 +152,60 @@ def _spriteframes_tres(sheet_res: str, rects: list[tuple[int, int, int, int]],
     return "\n".join(out)
 
 
+def _internal_id(guid: str, name: str) -> int:
+    """Deterministic signed 64-bit id, like the ones Unity writes for sub-sprites."""
+    v = int(_uid(guid, "internal", name)[:16], 16)
+    return v - (1 << 64) if v >= (1 << 63) else v
+
+
 def _unity_meta(guid: str, w: int, h: int, sprites: list[tuple[str, int, int, int, int]],
                 ppu: int, max_size: int, mipmaps: bool) -> str:
     """TextureImporter .meta: Sprite type, Point filter, no compression; Multiple mode with rects
-    when there's more than one sprite. Unity's rect y counts from the bottom of the texture."""
+    when there's more than one sprite. Structure follows a Unity-written sprite sheet .meta
+    (Unity-Technologies/2d-extras, TextureImporter serializedVersion 11, which newer editors
+    upgrade on import). Rect y counts from the bottom of the texture."""
     mode = 2 if len(sprites) > 1 else 1
-    lines = [
-        "fileFormatVersion: 2", f"guid: {guid}", "TextureImporter:", "  serializedVersion: 13",
-        "  mipmaps:", f"    enableMipMap: {1 if mipmaps else 0}", "  isReadable: 0",
-        f"  maxTextureSize: {max_size}", "  textureSettings:", "    serializedVersion: 2",
-        "    filterMode: 0", "    aniso: 1", "    mipBias: 0", "    wrapU: 1", "    wrapV: 1",
-        "  nPOTScale: 0", "  spriteMode: %d" % mode, "  spriteExtrude: 1", "  spriteMeshType: 0",
-        "  alignment: 0", "  spritePivot: {x: 0.5, y: 0.5}", f"  spritePixelsToUnits: {ppu}",
-        "  alphaUsage: 1", "  alphaIsTransparency: 1", "  textureType: 8", "  textureShape: 1",
-        "  platformSettings:", "  - serializedVersion: 3", "    buildTarget: DefaultTexturePlatform",
-        f"    maxTextureSize: {max_size}", "    textureFormat: -1", "    textureCompression: 0",
-        "  spriteSheet:", "    serializedVersion: 2", "    sprites:"]
+    ids = {name: _internal_id(guid, name) for name, *_ in sprites} if mode == 2 else {}
+    lines = ["fileFormatVersion: 2", f"guid: {guid}", "TextureImporter:"]
+    if ids:
+        lines.append("  internalIDToNameTable:")
+        for name, iid in ids.items():
+            lines += ["  - first:", f"      213: {iid}", f"    second: {name}"]
+    else:
+        lines.append("  internalIDToNameTable: []")
+    lines += [
+        "  externalObjects: {}", "  serializedVersion: 11", "  mipmaps:",
+        f"    enableMipMap: {1 if mipmaps else 0}", "    sRGBTexture: 1", "  isReadable: 0",
+        "  textureFormat: 1", f"  maxTextureSize: {max_size}", "  textureSettings:",
+        "    serializedVersion: 2", "    filterMode: 0", "    aniso: 1", "    mipBias: 0",
+        "    wrapU: 1", "    wrapV: 1", "    wrapW: 1", "  nPOTScale: 0", "  lightmap: 0",
+        "  compressionQuality: 50", f"  spriteMode: {mode}", "  spriteExtrude: 1",
+        "  spriteMeshType: 0", "  alignment: 0", "  spritePivot: {x: 0.5, y: 0.5}",
+        f"  spritePixelsToUnits: {ppu}", "  spriteBorder: {x: 0, y: 0, z: 0, w: 0}",
+        "  spriteGenerateFallbackPhysicsShape: 1", "  alphaUsage: 1", "  alphaIsTransparency: 1",
+        "  textureType: 8", "  textureShape: 1", "  platformSettings:",
+        "  - serializedVersion: 3", "    buildTarget: DefaultTexturePlatform",
+        f"    maxTextureSize: {max_size}", "    resizeAlgorithm: 0", "    textureFormat: -1",
+        "    textureCompression: 0", "    compressionQuality: 50", "    overridden: 0",
+        "  spriteSheet:", "    serializedVersion: 2"]
     if mode == 2:
+        lines.append("    sprites:")
         for name, x, y, sw, sh in sprites:
             lines += ["    - serializedVersion: 2", f"      name: {name}", "      rect:",
                       "        serializedVersion: 2", f"        x: {x}", f"        y: {h - y - sh}",
                       f"        width: {sw}", f"        height: {sh}", "      alignment: 0",
                       "      pivot: {x: 0.5, y: 0.5}", "      border: {x: 0, y: 0, z: 0, w: 0}",
-                      f"      spriteID: {_uid(guid, name)}"]
+                      "      outline: []", "      physicsShape: []", "      tessellationDetail: 0",
+                      "      bones: []", f"      spriteID: {_uid(guid, name)}",
+                      f"      internalID: {ids[name]}", "      vertices: []", "      indices: ",
+                      "      edges: []", "      weights: []"]
     else:
-        lines[-1] = "    sprites: []"
-    lines += ["  userData: ", "  assetBundleName: ", "  assetBundleVariant: ", ""]
+        lines.append("    sprites: []")
+    lines += ["    outline: []", "    physicsShape: []", "    bones: []",
+              f"    spriteID: {_uid(guid, 'sheet')}", "    internalID: 0", "    vertices: []",
+              "    indices: ", "    edges: []", "    weights: []", "    secondaryTextures: []",
+              "  spritePackingTag: ", "  userData: ", "  assetBundleName: ",
+              "  assetBundleVariant: ", ""]
     return "\n".join(lines)
 
 
@@ -194,8 +223,22 @@ def _imageset(dirpath: str, name: str, img: Image.Image, scales: list[int]) -> d
     return files
 
 
-def _ktx2(png_bytes: bytes, encode: str, mipmaps: bool, notes: list[str], what: str) -> bytes | None:
+def find_ktx() -> str | None:
+    """Khronos' `ktx` CLI: $KILN_KTX, then PATH, then where the official packages install it."""
+    env = os.environ.get("KILN_KTX")
+    if env and Path(env).is_file():
+        return env
     exe = shutil.which("ktx")
+    if exe:
+        return exe
+    for c in ("/usr/local/bin/ktx", "/opt/homebrew/bin/ktx", "/usr/bin/ktx"):
+        if Path(c).is_file():
+            return c
+    return None
+
+
+def _ktx2(png_bytes: bytes, encode: str, mipmaps: bool, notes: list[str], what: str) -> bytes | None:
+    exe = find_ktx()
     if not exe:
         notes.append(f"{what}: KTX2 skipped (KTX-Software's `ktx` tool isn't installed; see "
                      "docs/EXPORT.md)")
@@ -318,16 +361,27 @@ def _wav_to(fmt: str, wav_path: Path, notes: list[str], what: str) -> bytes:
         sf.write(buf, x, sr, format="OGG", subtype="VORBIS")
         return buf.getvalue()
     if fmt in ("caf", "m4a"):
-        if not shutil.which("afconvert"):
-            raise KilnError("afconvert (macOS) is needed for CAF/M4A output.")
         with tempfile.TemporaryDirectory() as td:
             out = Path(td) / f"out.{fmt}"
-            args = (["-f", "caff", "-d", "LEI16"] if fmt == "caf"
-                    else ["-f", "m4af", "-d", "aac", "-b", "192000"])
-            r = subprocess.run(["afconvert", *args, str(wav_path), str(out)],
-                               capture_output=True, text=True, timeout=120)
-            if r.returncode:
-                raise KilnError(f"afconvert failed for {what}: {r.stderr.strip()[-200:]}")
+            if shutil.which("afconvert"):  # macOS: Apple's own encoder
+                args = (["-f", "caff", "-d", "LEI16"] if fmt == "caf"
+                        else ["-f", "m4af", "-d", "aac", "-b", "192000"])
+                cmd = ["afconvert", *args, str(wav_path), str(out)]
+            elif shutil.which("ffmpeg"):  # Linux and elsewhere
+                codec = (["-c:a", "pcm_s16le", "-f", "caf"] if fmt == "caf"
+                         else ["-c:a", "aac", "-b:a", "192k", "-f", "ipod"])
+                cmd = ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(wav_path),
+                       *codec, str(out)]
+            else:
+                raise KilnError(f"{fmt.upper()} output needs afconvert (macOS) or ffmpeg "
+                                "(Linux: sudo apt install ffmpeg).")
+            try:
+                r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+            except OSError as exc:  # e.g. an Intel-only binary on Apple Silicon
+                raise KilnError(f"{cmd[0]} can't run here ({exc.strerror}); install a native "
+                                "build.") from exc
+            if r.returncode or not out.is_file():
+                raise KilnError(f"{cmd[0]} failed for {what}: {(r.stderr or r.stdout).strip()[-200:]}")
             return out.read_bytes()
     raise KilnError(f"Unknown audio format {fmt!r} in profile.")
 

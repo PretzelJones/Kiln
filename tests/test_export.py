@@ -62,6 +62,8 @@ def test_godot_export(proj):
     assert "needs_review" in (root / exporter.REPORT_MD).read_text()
 
 
+@pytest.mark.skipif(not (__import__("shutil").which("afconvert") or __import__("shutil").which("ffmpeg")),
+                    reason="CAF/M4A need afconvert (macOS) or ffmpeg")
 def test_ios_export(proj):
     exporter.export(proj, "ios_native", asset_ids=["blob", "beep"])
     root = proj.root / "exports/ios_native"
@@ -139,3 +141,60 @@ def test_file_server_auth_and_checksums(proj, monkeypatch):
             urllib.request.urlopen(bad, timeout=5)
         assert exc.value.code in (401, 404)
     assert base.startswith("http://")
+
+
+def test_caf_via_ffmpeg_when_no_afconvert(proj, monkeypatch, tmp_path):
+    import shutil as sh
+    import subprocess
+    try:
+        subprocess.run(["ffmpeg", "-version"], capture_output=True, check=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        pytest.skip("no runnable ffmpeg")
+    real = sh.which
+    monkeypatch.setattr(exporter.shutil, "which", lambda n: None if n == "afconvert" else real(n))
+    wav = proj.abs(proj.get("beep").master)
+    assert exporter._wav_to("caf", wav, [], "beep")[:4] == b"caff"
+    assert exporter._wav_to("m4a", wav, [], "beep")[4:8] == b"ftyp"
+
+
+def test_audio_conversion_error_is_clear(proj, monkeypatch):
+    monkeypatch.setattr(exporter.shutil, "which", lambda n: None)
+    with pytest.raises(KilnError, match="afconvert .*or ffmpeg"):
+        exporter._wav_to("caf", proj.abs(proj.get("beep").master), [], "beep")
+
+
+def test_ktx_missing_degrades(proj, monkeypatch):
+    monkeypatch.setattr(exporter, "find_ktx", lambda: None)
+    r = exporter.export(proj, "generic", asset_ids=["blob"])
+    assert any("KTX2 skipped" in n for n in r["notes"])
+    assert not (proj.root / "exports/generic/kiln/sprites/blob.ktx2").exists()
+
+
+# Key structure observed in a Unity-written sprite-sheet .meta
+# (Unity-Technologies/2d-extras Samples~/WaterfallAnimatedTile/Sprites/Waterfall.png.meta).
+UNITY_REQUIRED = [
+    "fileFormatVersion: 2", "guid: ", "TextureImporter:", "  internalIDToNameTable:",
+    "  externalObjects: {}", "  serializedVersion: ", "  mipmaps:", "    enableMipMap: ",
+    "  textureSettings:", "    filterMode: ", "  nPOTScale: ", "  spriteMode: 2",
+    "  spritePixelsToUnits: ", "  alphaIsTransparency: 1", "  textureType: 8",
+    "  platformSettings:", "    buildTarget: DefaultTexturePlatform", "    textureCompression: ",
+    "  spriteSheet:", "    sprites:", "    - serializedVersion: 2", "      rect:",
+    "        width: ", "      spriteID: ", "      internalID: ", "    secondaryTextures: []",
+    "  userData: ", "  assetBundleName: ",
+]
+
+
+def test_unity_meta_matches_reference_structure(proj):
+    exporter.export(proj, "unity", asset_ids=["blob"])
+    meta = (proj.root / "exports/unity/Assets/Kiln/Sprites/blob.png.meta").read_text()
+    for key in UNITY_REQUIRED:
+        assert key in meta, key
+    import re
+    guid = re.search(r"^guid: ([0-9a-f]{32})$", meta, re.M)
+    assert guid, "guid must be 32 lowercase hex chars"
+    ids = re.findall(r"^      internalID: (-?\d+)$", meta, re.M)
+    table = re.findall(r"^      213: (-?\d+)$", meta, re.M)
+    assert len(ids) == 3 and ids == table and all(-(1 << 63) <= int(i) < (1 << 63) for i in ids)
+    assert len(set(re.findall(r"spriteID: ([0-9a-f]{32})", meta))) == 4  # 3 sprites + sheet
+    # rects are bottom-origin: a 4px-tall sheet with full-height frames has y = 0
+    assert re.findall(r"^        y: (\d+)$", meta, re.M) == ["0", "0", "0"]

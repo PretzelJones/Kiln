@@ -54,14 +54,43 @@ def _seatbelt_profile(workdir: Path) -> str:
 """
 
 
+_BWRAP_OK: bool | None = None
+
+
+def _bwrap_cmd(work: Path) -> list[str]:
+    """Linux: read-only root, private /tmp, no network, writable job dir only."""
+    return ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
+            "--tmpfs", "/tmp", "--tmpfs", str(Path.home()), "--bind", str(work), str(work),
+            "--unshare-all", "--die-with-parent", "--chdir", str(work)]
+
+
+def _bwrap_works() -> bool:
+    """bubblewrap needs unprivileged user namespaces; some containers disable them."""
+    global _BWRAP_OK
+    if _BWRAP_OK is None:
+        _BWRAP_OK = False
+        if shutil.which("bwrap"):
+            try:
+                r = subprocess.run(["bwrap", "--ro-bind", "/", "/", "--unshare-all", "true"],
+                                   capture_output=True, timeout=10)
+                _BWRAP_OK = r.returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                pass
+    return _BWRAP_OK
+
+
+def isolation() -> str:
+    if sys.platform == "darwin" and shutil.which("sandbox-exec"):
+        return "sandbox-exec"
+    if sys.platform.startswith("linux") and _bwrap_works():
+        return "bubblewrap"
+    return "timeout+rlimits only"
+
+
 def _limits() -> None:  # runs in the child before exec
     os.setsid()
     resource.setrlimit(resource.RLIMIT_CPU, (CPU_LIMIT_S, CPU_LIMIT_S))
     resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_OUTPUT_BYTES, MAX_OUTPUT_BYTES))
-    try:
-        resource.setrlimit(resource.RLIMIT_NPROC, (0, 0)) if sys.platform != "darwin" else None
-    except (ValueError, OSError):
-        pass
 
 
 def run_pillow_script(script: str, *, width: int, height: int, frames: int, seed: int,
@@ -79,6 +108,8 @@ def run_pillow_script(script: str, *, width: int, height: int, frames: int, seed
             "PATH": "/usr/bin:/bin", "HOME": str(work), "TMPDIR": str(work)}
         if sys.platform == "darwin" and shutil.which("sandbox-exec"):
             cmd = ["sandbox-exec", "-p", _seatbelt_profile(work), *cmd]
+        elif sys.platform.startswith("linux") and _bwrap_works():
+            cmd = _bwrap_cmd(work) + cmd
         try:
             proc = subprocess.Popen(cmd, cwd=work, env=env, stdin=subprocess.DEVNULL,
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE,

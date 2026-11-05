@@ -127,7 +127,8 @@ def test_pillow_failures(script, msg):
                                   timeout=3)
 
 
-@pytest.mark.skipif(not sandbox.shutil.which("sandbox-exec"), reason="macOS seatbelt only")
+@pytest.mark.skipif(sandbox.isolation() == "timeout+rlimits only",
+                    reason="needs sandbox-exec (macOS) or working bubblewrap (Linux)")
 @pytest.mark.parametrize("script", [
     "open(%r).read()" % str(Path(__file__).resolve()),
     "open(%r, 'w').write('x')" % str(Path.home() / "kiln_sbx_escape.txt"),
