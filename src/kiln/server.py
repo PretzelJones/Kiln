@@ -37,6 +37,10 @@ length, muddy low end, loudness) and fix what the numbers show. 3D: view the pre
 Revise at most 3 times, then report.
 - Only the user judges how sounds actually sound and gives final art-style approval. Decide everything else \
 yourself. New assets stay needs_review until the user approves them.
+- Match model effort to the task (a heuristic, not a measured gain). Keep your default model for simple work: \
+sprites, tiles, sound effects, simple music, export and import. For 3D models, rigging, complex scenes and \
+multi-part revision loops, delegate the generation to a subagent (Agent tool, model opus, high effort) and take \
+back only the final result and preview. Tell the user when you do this.
 
 PUTTING ASSETS IN THE USER'S PROJECT
 - Pick the export profile from the project: ios_native (Xcode/Swift), android (Gradle app), godot (project.godot), \
