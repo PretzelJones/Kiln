@@ -1,0 +1,11 @@
+; Sample Godot 4 project for testing Kiln pulls.
+config_version=5
+
+[application]
+
+config/name="Kiln Sample Game"
+config/features=PackedStringArray("4.7")
+
+[rendering]
+
+textures/canvas_textures/default_texture_filter=0

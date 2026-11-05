@@ -1,0 +1,17 @@
+{
+  "name": "ios_native",
+  "engine": "iOS: SpriteKit, SceneKit, RealityKit (Xcode asset catalogs)",
+  "description": "PNG at @1x/@2x/@3x in Assets.xcassets image sets (nearest-neighbour scaling for pixel art), animations and tilesets as .spriteatlas inside the catalog, USDZ models, CAF (16-bit PCM) for SFX and AAC .m4a for music, loop info as JSON.",
+  "project_root": "the app target's source folder (the one that holds Assets.xcassets)",
+  "record_file": "../.kiln/pulled_ios_native.json",
+  "paths": {
+    "catalog": "Assets.xcassets", "kiln_group": "Kiln",
+    "model": "Resources/Kiln/Models", "data": "Resources/Kiln/Data", "sfx": "Resources/Kiln/Audio/SFX", "music": "Resources/Kiln/Audio/Music"
+  },
+  "texture": {"max_size": 4096, "power_of_two": false, "multiple_of": 1, "mipmaps_2d": false, "mipmaps_3d": true},
+  "image": {"format": "xcassets", "scales": [1, 2, 3], "scale_filter": "nearest"},
+  "animation": {"format": "spriteatlas"},
+  "model": {"formats": ["usdz"]},
+  "audio": {"sfx": "caf", "music": "m4a", "loop_metadata": "json"},
+  "ktx2": null
+}

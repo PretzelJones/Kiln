@@ -1,0 +1,17 @@
+{
+  "name": "unity",
+  "engine": "Unity 6",
+  "description": "PNG + .meta (Sprite, Point filter, no compression; Multiple mode with sprite rects for sheets), FBX (native) and glTF .glb (needs the glTFast package), WAV for SFX and Ogg Vorbis for music, loop info as JSON.",
+  "project_root": "the Unity project folder (containing Assets/)",
+  "paths": {
+    "sprite": "Assets/Kiln/Sprites", "ui": "Assets/Kiln/UI", "tile": "Assets/Kiln/Tiles",
+    "background": "Assets/Kiln/Backgrounds", "texture": "Assets/Kiln/Textures",
+    "sfx": "Assets/Kiln/Audio/SFX", "music": "Assets/Kiln/Audio/Music", "model": "Assets/Kiln/Models"
+  },
+  "texture": {"max_size": 2048, "power_of_two": false, "multiple_of": 4, "mipmaps_2d": false, "mipmaps_3d": true},
+  "image": {"format": "png", "scales": [1], "sidecar": "unity_meta", "pixels_per_unit": 32},
+  "animation": {"format": "unity_sprite_sheet"},
+  "model": {"formats": ["fbx", "glb"]},
+  "audio": {"sfx": "wav", "music": "ogg", "loop_metadata": "json"},
+  "ktx2": null
+}

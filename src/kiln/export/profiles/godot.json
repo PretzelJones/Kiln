@@ -1,0 +1,17 @@
+{
+  "name": "godot",
+  "engine": "Godot 4.x (tested with 4.7.2)",
+  "description": "PNG + .import (Lossless, no mipmaps for 2D), SpriteFrames .tres for animations, glTF 2.0 .glb models, WAV for SFX and Ogg Vorbis for music with loop settings in .import.",
+  "project_root": "the folder containing project.godot (res://)",
+  "paths": {
+    "sprite": "assets/kiln/sprites", "ui": "assets/kiln/ui", "tile": "assets/kiln/tiles",
+    "background": "assets/kiln/backgrounds", "texture": "assets/kiln/textures",
+    "sfx": "assets/kiln/audio/sfx", "music": "assets/kiln/audio/music", "model": "assets/kiln/models"
+  },
+  "texture": {"max_size": 4096, "power_of_two": false, "multiple_of": 1, "mipmaps_2d": false, "mipmaps_3d": true},
+  "image": {"format": "png", "scales": [1], "sidecar": "godot_import"},
+  "animation": {"format": "godot_spriteframes", "fps": 10},
+  "model": {"formats": ["glb"]},
+  "audio": {"sfx": "wav", "music": "ogg", "loop_metadata": "godot_import"},
+  "ktx2": null
+}

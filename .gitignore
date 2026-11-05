@@ -1,0 +1,43 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Kiln asset project: separate repo, never nested here
+kiln_project/
+
+# Large downloads (fetch per docs/SOUNDFONTS.md)
+soundfonts/*.sf2
+soundfonts/*.sf3
+
+# Secrets and local state
+.kiln/
+**/serve_token
+*.token
+.env
+.env.*
+*.pem
+*.key
+id_*
+!*.pub
+
+# Build output, caches, exports
+build/
+dist/
+exports/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+
+# Sample game projects: keep the skeletons, not pulled assets or engine caches
+samples/*/.kiln/
+samples/godot_game/.godot/
+samples/godot_game/assets/kiln/
+samples/xcode_game/SampleGame/Assets.xcassets/Kiln/
+samples/xcode_game/SampleGame/Resources/Kiln/
+
+.DS_Store

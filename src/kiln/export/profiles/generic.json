@@ -1,0 +1,17 @@
+{
+  "name": "generic",
+  "engine": "Metal, Vulkan or a custom engine",
+  "description": "glTF 2.0 .glb models, PNG plus KTX2 (Basis Universal) textures padded to power-of-two with mipmaps, JSON atlases for animations, WAV audio with loop info as JSON.",
+  "project_root": "your engine's asset folder",
+  "paths": {
+    "sprite": "kiln/sprites", "ui": "kiln/ui", "tile": "kiln/tiles", "background": "kiln/backgrounds",
+    "texture": "kiln/textures", "sfx": "kiln/audio/sfx", "music": "kiln/audio/music", "model": "kiln/models"
+  },
+  "texture": {"max_size": 4096, "power_of_two": true, "multiple_of": 4, "mipmaps_2d": true, "mipmaps_3d": true},
+  "image": {"format": "png", "scales": [1], "sidecar": "atlas_json"},
+  "animation": {"format": "atlas_json"},
+  "model": {"formats": ["glb"]},
+  "audio": {"sfx": "wav", "music": "wav", "loop_metadata": "json"},
+  "ktx2": {"enabled": true, "color": "basis-lz", "non_color": "uastc", "generate_mipmap": true,
+           "zstd_level": 18, "mobile_note": "basis-lz (ETC1S) is smallest and suits color textures on mobile; uastc is higher quality for normal/roughness maps"}
+}
