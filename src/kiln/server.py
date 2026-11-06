@@ -627,10 +627,10 @@ def model_create(
 
 
 @mcp.tool()
-def model_revise(asset_id: str, script: str, note: str = "") -> list:
+def model_revise(asset_id: str, script: str, note: str = "", worker: str = "auto") -> list:
     """New revision from a full replacement script (same seed). Bakes, rigs and LODs applied
     earlier are re-applied automatically, in order."""
-    return _with_image(_wrap(m3d.model_revise, _project(), asset_id, script, note))
+    return _with_image(_wrap(m3d.model_revise, _project(), asset_id, script, note, worker=worker))
 
 
 @mcp.tool()
@@ -654,13 +654,15 @@ def model_check(asset_id: str) -> dict:
 
 @mcp.tool()
 def texture_bake(asset_id: str, maps: list[str] | None = None, size: int = 512,
-                 inputs: dict | None = None, samples: int = 32) -> list:
+                 inputs: dict | None = None, samples: int = 32, worker: str = "auto") -> list:
     """Bake base_color, normal, roughness and ao maps with Cycles (GPU if available) and replace
     each object's materials with one baked material (AO wired for glTF). inputs feed image-module
     textures in first: {"<material name or *>": {"asset": "<image asset id>[:<tile name>]",
     "scale": 1.0, "pixelated": true, "tint": true}} (box-projected, multiplied with the material
-    color when tint). Objects without clean UVs get a new non-overlapping UV map."""
-    return _with_image(_wrap(m3d.texture_bake, _project(), asset_id, maps, size, inputs, samples))
+    color when tint). Objects without clean UVs get a new non-overlapping UV map. worker: auto (the
+    Mac render worker when it is enabled and awake, else local) | local | <worker name>."""
+    return _with_image(_wrap(m3d.texture_bake, _project(), asset_id, maps, size, inputs, samples,
+                             worker=worker))
 
 
 @mcp.tool()

@@ -291,10 +291,13 @@ def model_create(p: Project, *, asset_id: str, script: str, seed: int | None = N
 
 
 def model_revise(p: Project, asset_id: str, script: str, note: str = "",
-                 textured_engine: str = "eevee") -> dict[str, Any]:
-    """New script; previously applied bakes/rigs/LODs are re-applied on top, in order."""
+                 textured_engine: str = "eevee", worker: str = "auto") -> dict[str, Any]:
+    """New script; previously applied bakes/rigs/LODs are re-applied on top, in order. A replayed
+    bake is the slow part, so those revisions go to a render worker when one is enabled."""
     e = _entry(p, asset_id)
     spec = _spec(p, e)
+    w = (blender.pick_worker(p, worker, "final")
+         if any(o.get("op") == "bake" for o in spec.get("ops", [])) else None)
     job_dir = blender.new_job_dir()
     try:
         (job_dir / "model_script.py").write_text(script)
@@ -302,7 +305,7 @@ def model_revise(p: Project, asset_id: str, script: str, note: str = "",
                "script": "model_script.py", "save": True, "check": True,
                "preview": _preview_cfg(textured_engine)}
         _ops_job(p, job, job_dir, spec.get("ops", []))
-        res = _run(p, job, job_dir)
+        res = _run(p, job, job_dir, w)
         new_spec = {**spec, "script": script, "note": note}
         out = _commit(p, asset_id=e.id, res=res, job_dir=job_dir, spec=new_spec, meta=_meta(e),
                       overwrite=True, note=note or "revised", seed=spec["seed"])
@@ -314,9 +317,10 @@ def model_revise(p: Project, asset_id: str, script: str, note: str = "",
 
 
 def _derived(p: Project, asset_id: str, op: dict, note: str, keep=lambda n: False,
-             textured_engine="eevee") -> dict[str, Any]:
+             textured_engine="eevee", worker: str | None = None) -> dict[str, Any]:
     e = _entry(p, asset_id)
     spec = _spec(p, e)
+    w = blender.pick_worker(p, worker, "final") if worker else None
     job_dir = blender.new_job_dir()
     try:
         shutil.copy2(p.abs(e.master), job_dir / "input.blend")
@@ -324,7 +328,7 @@ def _derived(p: Project, asset_id: str, op: dict, note: str, keep=lambda n: Fals
                "blend_in": "input.blend", "save": True, "check": True,
                "preview": _preview_cfg(textured_engine)}
         _ops_job(p, job, job_dir, [op])
-        res = _run(p, job, job_dir)
+        res = _run(p, job, job_dir, w)
         new_spec = {**spec, "ops": spec.get("ops", []) + [op], "note": note}
         return _commit(p, asset_id=e.id, res=res, job_dir=job_dir, spec=new_spec, meta=_meta(e),
                        overwrite=True, note=note, seed=spec["seed"],
@@ -382,7 +386,8 @@ def model_check(p: Project, asset_id: str) -> dict[str, Any]:
 
 
 def texture_bake(p: Project, asset_id: str, maps: list[str] | None = None, size: int = 512,
-                 inputs: dict | None = None, samples: int = 32) -> dict[str, Any]:
+                 inputs: dict | None = None, samples: int = 32, worker: str = "auto"
+                 ) -> dict[str, Any]:
     maps = list(maps or MAPS)
     bad = [m for m in maps if m not in MAPS]
     if bad:
@@ -396,7 +401,7 @@ def texture_bake(p: Project, asset_id: str, maps: list[str] | None = None, size:
                             "'scale': 1, 'pixelated': true, 'tint': true}}")
     op = {"op": "bake", "maps": maps, "size": size, "inputs": inputs, "samples": samples}
     return _derived(p, asset_id, op, f"baked {', '.join(maps)} @ {size}",
-                    keep=lambda n: n.startswith("lod_"))
+                    keep=lambda n: n.startswith("lod_"), worker=worker)
 
 
 def lod_generate(p: Project, asset_id: str, levels: list[float] | None = None) -> dict[str, Any]:
