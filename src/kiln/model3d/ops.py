@@ -87,10 +87,20 @@ def _font(size=12):
         return ImageFont.load_default()
 
 
-def contact_sheet(job_dir: Path, res: dict, title: str, tile: int = 160) -> bytes:
+def review_sheet(job_dir: Path, res: dict, title: str) -> bytes:
+    """The image returned inline to the agent: header, textured turntable and animation strips at
+    a smaller tile (about a third of the full sheet's pixels, so far fewer tokens). The full sheet
+    with solid and wireframe rows is still saved as the asset's preview."""
+    modes = ["textured"] if "textured" in res["preview"]["frames"] else None
+    return contact_sheet(job_dir, res, title, tile=104, modes=modes)
+
+
+def contact_sheet(job_dir: Path, res: dict, title: str, tile: int = 160,
+                  modes: list[str] | None = None) -> bytes:
     pv = res["preview"]
     chk = res.get("check") or {}
-    rows = [(m, [job_dir / f for f in pv["frames"][m]]) for m in pv["frames"]]
+    rows = [(m, [job_dir / f for f in pv["frames"][m]]) for m in pv["frames"]
+            if modes is None or m in modes]
     anims = [(f"anim: {name}", [(job_dir / f, fr) for f, fr in files])
              for name, files in pv.get("animation", {}).items()]
     labels = ["front", "front-right", "right", "back-right", "back", "back-left", "left",
@@ -213,20 +223,33 @@ def _commit(p: Project, *, asset_id: str, res: dict, job_dir: Path, spec: dict, 
     timings = blender.log_renders(p, asset_id, res, note)
     return {"asset_id": e.id, "revision": e.current_revision, "master": e.master,
             "glb": f"{p.rel(p.parts_dir('model', e.id))}/{e.id}.glb", "preview": e.preview,
-            "check": chk, "glb_info": gi, "render_times": _times(res, timings),
-            "worker": res.get("worker"), "_png": sheet,
+            "check": _brief_check(chk), "glb_info": _brief_glb(gi),
+            "render_times": _times(res, timings), "worker": res.get("worker"),
+            "_png": review_sheet(job_dir, res, f"{asset_id}  ({note})"),
+            "full_sheet": "the preview file has solid, wireframe and textured rows; open it only "
+                          "when the textured views aren't enough",
             **({"warnings_run": res["warnings"]} if res.get("warnings") else {}),
             **({"log": res["log"]} if res.get("log") else {})}
 
 
 def _times(res: dict, entries: list[dict]) -> dict:
-    return {"machine": res.get("machine", {}).get("host"), "cpu": res.get("machine", {}).get("cpu"),
-            "cycles_device": res.get("device", {}).get("cycles_device"),
-            "job_wall_s": res.get("wall_s"), "queue_wait_s": res.get("queue_wait_s"),
-            "steps_s": res.get("times"),
-            "passes": [{k: e[k] for k in ("pass", "engine", "device", "frames", "resolution",
-                                           "seconds", "seconds_per_frame") if k in e}
+    """Short timing summary for tool replies; render_times() and renders.json keep the detail."""
+    return {"machine": res.get("machine", {}).get("host"), "job_wall_s": res.get("wall_s"),
+            "passes": [{k: e[k] for k in ("pass", "engine", "frames", "seconds") if k in e}
                        for e in entries]}
+
+
+CHECK_BRIEF = ("ok", "issues", "warnings", "tris", "budget", "category", "dimensions_m", "origin", "actions")
+GLB_BRIEF = ("valid", "bytes", "triangles", "materials", "images", "skins", "animations")
+
+
+def _brief_check(chk: dict) -> dict:
+    """Tool replies carry the verdict, not the per-object report (model_check has the full one)."""
+    return {k: chk[k] for k in CHECK_BRIEF if k in chk}
+
+
+def _brief_glb(gi: dict) -> dict:
+    return {k: gi[k] for k in GLB_BRIEF if k in gi}
 
 
 def _parts_bytes(p: Project, e: AssetEntry, keep=lambda name: True) -> dict[str, bytes]:
@@ -329,7 +352,9 @@ def model_preview(p: Project, asset_id: str, textured_engine: str = "eevee", siz
         entries = blender.log_renders(p, asset_id, res, f"preview:{textured_engine}")
         return {"asset_id": e.id, "revision": e.current_revision, "preview": e.preview,
                 "render_times": _times(res, entries), "worker": res.get("worker"),
-                "check_ok": res.get("check", {}).get("ok"), "_png": sheet,
+                "check_ok": res.get("check", {}).get("ok"),
+                "_png": review_sheet(job_dir, res, f"{asset_id}  r{e.current_revision:03d}  "
+                                                   f"({textured_engine})"),
                 **({"warnings_run": res["warnings"]} if res.get("warnings") else {})}
     finally:
         shutil.rmtree(job_dir, ignore_errors=True)
