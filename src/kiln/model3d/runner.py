@@ -896,6 +896,168 @@ def _fcurves(act):
 
 # ---- main -------------------------------------------------------------------------------------
 
+def run_video():
+    """Render an animation to PNG frames in out/frames: studio set, model action, particle sprites
+    driven by an emitter spec (the same numbers the app receives)."""
+    v = JOB["video"]
+    fps = int(v.get("fps", 24))
+    f0, f1, res = int(v["frame_start"]), int(v["frame_end"]), int(v["resolution"])
+    sc = bpy.context.scene
+    arm = next((o for o in bpy.data.objects if o.type == "ARMATURE"), None)
+    if arm is not None and v.get("action") in bpy.data.actions:
+        act = bpy.data.actions[v["action"]]
+        arm.animation_data_create().action = act
+        try:
+            if hasattr(arm.animation_data, "action_slot") and act.slots:
+                arm.animation_data.action_slot = act.slots[0]
+        except Exception:  # noqa: BLE001
+            pass
+    sc.render.engine = "BLENDER_EEVEE"
+    sc.eevee.taa_render_samples = int(v.get("samples", 14))
+    sc.render.resolution_x = sc.render.resolution_y = res
+    sc.render.film_transparent = False
+    sc.render.fps = fps
+    sc.view_settings.view_transform = "Standard"
+    w = bpy.data.worlds.new("kw")
+    sc.world = w
+    w.use_nodes = True
+    bg = w.node_tree.nodes["Background"]
+    bg.inputs[0].default_value = (0.04, 0.07, 0.18, 1)
+    bg.inputs[1].default_value = 0.8
+    bpy.ops.mesh.primitive_circle_add(vertices=48, radius=9, fill_type="NGON", location=(0, 0, 0))
+    gm = bpy.data.materials.new("kground")
+    gm.use_nodes = True
+    gb = gm.node_tree.nodes["Principled BSDF"]
+    gb.inputs["Base Color"].default_value = (0.8, 0.86, 0.95, 1)
+    gb.inputs["Roughness"].default_value = 0.95
+    bpy.context.active_object.data.materials.append(gm)
+
+    def light(loc, energy, color, size):
+        d = bpy.data.lights.new("kl", "SUN")
+        d.energy, d.color, d.angle = energy, color, size
+        o = bpy.data.objects.new("kl", d)
+        sc.collection.objects.link(o)
+        o.location = loc
+        o.rotation_euler = (Vector((0, 0, 0.35)) - Vector(loc)).to_track_quat("-Z", "Y").to_euler()
+    light((-2, -2.5, 3), 3.0, (1, 0.97, 0.9), math.radians(8))
+    light((2.5, -1.5, 1.2), 0.9, (0.6, 0.75, 1.0), math.radians(20))
+    cd = bpy.data.cameras.new("kcam")
+    cd.lens = 60
+    cam = bpy.data.objects.new("kcam", cd)
+    sc.collection.objects.link(cam)
+    sc.camera = cam
+    cam.location = Vector(v.get("camera_location", (0, -2.15, 0.5)))
+    cam.rotation_euler = (Vector(v.get("camera_target", (0, 0, 0.4))) - cam.location).to_track_quat("-Z", "Y").to_euler()
+
+    em = v.get("emitters")
+    count = 0
+    if em:
+        curves = em["curves"]
+
+        def rate_at(name, frame):
+            pts = curves[name]
+            if frame <= pts[0][0]:
+                return pts[0][1]
+            for (a, va), (b, vb) in zip(pts, pts[1:]):
+                if a <= frame <= b:
+                    return va + (vb - va) * (frame - a) / (b - a)
+            return pts[-1][1]
+
+        def sprite_mat(name, path, strength):
+            m = bpy.data.materials.new(name)
+            m.use_nodes = True
+            nt = m.node_tree
+            b = nt.nodes["Principled BSDF"]
+            tex = nt.nodes.new("ShaderNodeTexImage")
+            tex.image = bpy.data.images.load(P(path))
+            b.inputs["Base Color"].default_value = (0, 0, 0, 1)
+            nt.links.new(tex.outputs["Color"], b.inputs["Emission Color"])
+            nt.links.new(tex.outputs["Alpha"], b.inputs["Alpha"])
+            b.inputs["Emission Strength"].default_value = strength
+            b.inputs["Roughness"].default_value = 1.0
+            m.surface_render_method = "BLENDED"
+            return m
+        strength = {"additive": 3.5, "alpha": 1.6}
+        mats = {kind: [sprite_mat(f"kp_{kind}_{i}", path, strength[e.get("blend", "additive")])
+                       for i, path in enumerate(v["sprites"][kind])] for kind, e in em["emitters"].items()}
+        quad = bpy.data.meshes.new("kq")
+        quad.from_pydata([(-.5, -.5, 0), (.5, -.5, 0), (.5, .5, 0), (-.5, .5, 0)], [], [(0, 1, 2, 3)])
+        quad.uv_layers.new(name="uv")
+        for i, uv in enumerate([(0, 0), (1, 0), (1, 1), (0, 1)]):
+            quad.uv_layers[0].data[i].uv = uv
+        quad.materials.append(next(iter(mats.values()))[0])
+        rng = random.Random(em.get("seed", 1))
+
+        def spawn(kind, e, t0):
+            nonlocal count
+            life = rng.uniform(*e["lifetime_s"])
+            sh = e["shape"]
+            if sh["type"] == "ellipsoid_shell":
+                d = Vector((rng.gauss(0, 1), rng.gauss(0, 1), rng.gauss(0, 1))).normalized()
+                kk = rng.random()
+                rad = [a + (b - a) * kk for a, b in zip(sh["radii_min"], sh["radii_max"])]
+                c = sh["center"]
+                p0 = Vector((c[0] + d.x * rad[0], c[1] + d.y * rad[1], c[2] + d.z * rad[2]))
+            else:
+                a = rng.uniform(0, 2 * math.pi)
+                r = sh["radius"] * math.sqrt(rng.random())
+                p0 = Vector((sh["center"][0] + math.cos(a) * r, sh["center"][1] + math.sin(a) * r, sh["center"][2]))
+            vel = e["velocity"]
+            up = rng.uniform(*vel["up_m_s"]) if "up_m_s" in vel else (
+                -rng.uniform(*vel["down_m_s"]) if "down_m_s" in vel else 0.0)
+            outv = rng.uniform(*vel["outward_m_s"]) if "outward_m_s" in vel else 0.0
+            horiz = Vector((p0.x - sh["center"][0], p0.y - sh["center"][1], 0))
+            horiz = horiz.normalized() if horiz.length else horiz
+            swirl = vel.get("swirl_rad_s", 0.0)
+            sway = vel.get("sway")
+            ph = rng.uniform(0, 6.28)
+            size = rng.uniform(*e["size_m"])
+            ob = bpy.data.objects.new(f"kp_{kind}_{count}", quad)
+            count += 1
+            sc.collection.objects.link(ob)
+            ob.material_slots[0].link = "OBJECT"
+            ob.material_slots[0].material = rng.choice(mats[kind])
+            fa = 1 + t0 * fps
+            fb = fa + life * fps
+            frames, ff = [], fa
+            while ff < fb:
+                frames.append(ff)
+                ff += 3
+            frames.append(fb)
+            for fr in frames:
+                t = (fr - fa) / fps
+                ang = swirl * t
+                pos = Vector((p0.x * math.cos(ang) - p0.y * math.sin(ang),
+                              p0.x * math.sin(ang) + p0.y * math.cos(ang), p0.z + up * t)) + horiz * outv * t
+                if sway:
+                    pos.x += sway["amp_m"] * math.sin(2 * math.pi * sway["hz"] * t + ph)
+                u = (fr - fa) / (fb - fa)
+                env = math.sin(math.pi * u) if e.get("play_over_life", True) else min(1, u / 0.1, (1 - u) / 0.1)
+                ob.location = pos
+                ob.rotation_euler = (cam.location - pos).to_track_quat("Z", "Y").to_euler()
+                ob.scale = (size * max(env, 0.001),) * 3
+                ob.keyframe_insert("location", frame=fr)
+                ob.keyframe_insert("rotation_euler", frame=fr)
+                ob.keyframe_insert("scale", frame=fr)
+
+        for kind, e in em["emitters"].items():
+            t, dt, acc, tend = -e.get("prewarm_s", 0.0), 1.0 / 240, 0.0, (f1 - 1) / fps
+            while t < tend:
+                acc += rate_at(e["rate_curve"], 1 + max(t, 0) * fps) * dt
+                while acc >= 1.0:
+                    acc -= 1.0
+                    spawn(kind, e, t + rng.uniform(0, dt))
+                t += dt
+    sc.render.image_settings.file_format = "PNG"
+    os.makedirs(os.path.join(OUT, "frames"), exist_ok=True)
+    sc.render.filepath = os.path.join(OUT, "frames", "f_")
+    sc.frame_start, sc.frame_end = f0, f1
+    t0 = time.time()
+    bpy.ops.render.render(animation=True)
+    return {"frames": f1 - f0 + 1, "particles": count, "seconds": round(time.time() - t0, 2),
+            "engine": "BLENDER_EEVEE", "device": RESULT["device"].get("cycles_device")}
+
+
 def main():
     t_job = time.time()
     random.seed(JOB.get("seed", 0))
@@ -939,6 +1101,8 @@ def main():
         RESULT["check"] = run_check()
     if JOB.get("preview"):
         RESULT["preview"] = run_preview()
+    if JOB.get("video"):
+        RESULT["video"] = run_video()
     RESULT["times"]["job"] = round(time.time() - t_job, 3)
     RESULT["blender"] = bpy.app.version_string
     RESULT["ok"] = True

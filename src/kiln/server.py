@@ -17,6 +17,7 @@ from .image import ops as img
 from .library.library import Library
 from .library import use as libuse
 from .model3d import ops as m3d
+from .model3d import video as m3dvideo
 from .model3d import blender as m3d_blender
 from .export import exporter as kexport
 from .export import serve as kserve
@@ -663,6 +664,33 @@ def texture_bake(asset_id: str, maps: list[str] | None = None, size: int = 512,
     Mac render worker when it is enabled and awake, else local) | local | <worker name>."""
     return _with_image(_wrap(m3d.texture_bake, _project(), asset_id, maps, size, inputs, samples,
                              worker=worker))
+
+
+@mcp.tool()
+def video_render(
+    asset_id: str,
+    video_id: str,
+    action: str,
+    particles: str | None = None,
+    sound: str | None = None,
+    clips: list[str] | None = None,
+    frame_end: int | None = None,
+    resolution: int = 540,
+    samples: int = 14,
+    tags: list[str] | None = None,
+    description: str = "",
+    overwrite: bool = False,
+    worker: str = "auto",
+) -> dict:
+    """Render a rigged model's animation as a video asset: studio set, the model playing `action`,
+    optional particles (the animation asset holding an emitter spec, e.g. snowman_spin_particles)
+    and optional sound (an sfx/music/sample asset), encoded as mp4 and registered with links to
+    everything it shows. The frames render on the Mac worker when it is enabled (auto), else here.
+    clips: animation clip assets to link. frame_end defaults to the particle clip's length.
+    Only render when the user asks for a video; it takes minutes locally."""
+    return _wrap(m3dvideo.video_render, _project(), asset_id, video_id, action, particles=particles,
+                 sound=sound, clips=clips, frame_end=frame_end, resolution=resolution, samples=samples,
+                 tags=tags, description=description, overwrite=overwrite, worker=worker)
 
 
 @mcp.tool()
