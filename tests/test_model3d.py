@@ -195,3 +195,16 @@ def test_authorize_writes_restricted_line(tmp_path, monkeypatch):
     assert oct((tmp_path / ".ssh/authorized_keys").stat().st_mode)[-3:] == "600"
     with pytest.raises(SystemExit):
         worker.authorize("rm -rf / ; ssh-ed25519 AAAA")
+
+
+@needs_blender
+def test_bake_keeps_the_rig_deforming_and_spin_wobble_is_supported(proj):
+    import subprocess
+    ops.model_create(proj, asset_id="post", script=CRATE)
+    r = ops.rig_basic(proj, "post", "spin", ["spin_wobble", "idle"])
+    assert set(r["glb_info"]["animations"]) == {"spin_wobble", "idle"}
+    ops.texture_bake(proj, "post", ["base_color"], size=128, samples=4)
+    out = subprocess.run([BLENDER, "-b", str(proj.abs("models/post.blend")), "--python-expr",
+                          "import bpy;print('MODS', [m.type for o in bpy.data.objects if o.type == 'MESH' "
+                          "for m in o.modifiers])"], capture_output=True, text=True, timeout=120).stdout
+    assert "MODS ['ARMATURE']" in out, out[-300:]

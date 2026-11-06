@@ -515,6 +515,11 @@ def ensure_bake_uvs(o):
         uvl = me.uv_layers.new(name="KilnBake")
         me.uv_layers.active = uvl
         uvl.active_render = True
+        for other in bpy.context.view_layer.objects:
+            other.select_set(False)
+        o.hide_set(False)
+        o.select_set(True)
+        bpy.context.view_layer.objects.active = o
         with bpy.context.temp_override(object=o, active_object=o, selected_objects=[o],
                                        selected_editable_objects=[o]):
             bpy.ops.object.mode_set(mode="EDIT")
@@ -546,6 +551,8 @@ def run_bake():
     # apply modifiers so the bake matches the exported geometry
     for o in meshes():
         for m in list(o.modifiers):
+            if m.type == "ARMATURE":   # keep the rig's deformation; applying it would freeze the mesh
+                continue
             k._apply_modifier(o, m)
     # input textures from the image module
     for mat_name, inp in (b.get("inputs") or {}).items():
@@ -830,6 +837,18 @@ def run_rig():
                 # the root bone points up the world Z axis, so its local Y is vertical
                 _key_bone(arm, "root", fr, loc=(0, 0.3 * size * hop, 0),
                           rot=(0, 2 * math.pi * (fr - 1) / 48.0 if name == "bounce_spin" else 0.0, 0))
+            for fc in _fcurves(act):
+                for kp in fc.keyframe_points:
+                    kp.interpolation = "LINEAR"
+        elif name == "spin_wobble" and kind in ("spin", "static"):
+            # one revolution that eases out over 48 frames, a side-to-side wobble that decays
+            # to rest by frame 73 (the root bone points up Z, so local Y is vertical)
+            for fr in range(1, 74):
+                t = (fr - 1) / 72.0
+                spin_t = min((fr - 1) / 48.0, 1.0)
+                yaw = 2 * math.pi * (1 - (1 - spin_t) ** 2)
+                roll = math.radians(11) * math.sin(2 * math.pi * 3.0 * t) * math.exp(-3.2 * t) * (1 - t) ** 0.5
+                _key_bone(arm, "root", fr, rot=(0, yaw, roll))
             for fc in _fcurves(act):
                 for kp in fc.keyframe_points:
                     kp.interpolation = "LINEAR"
