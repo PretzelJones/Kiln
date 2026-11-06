@@ -10,7 +10,7 @@ More: kiln_help(topic) with topic = requests | tools | limits.""",
     "requests": """How to ask Kiln for work (one message per batch keeps cost down):
 - What: asset type and id, its job in the app, size or budget (3D props: 2000 triangles), palette or style notes.
 - References: put files in library/inbox/ (or tell Kiln the path) and say their sha256; real art beats a description.
-- Check first: ask Kiln what already exists for the job. Kiln answers exists / missing / cost. If something is \
+- Check first: search the library (asset_find on kiln-pull, or the library page) and use what exists; ask Kiln what exists for the job. Kiln answers exists / missing / cost. If something is \
 missing (an animation, a tool), tell the user and ask before telling Kiln to build it.
 - Return: Kiln replies with asset ids and revision numbers, not images, unless asked for a preview.
 - Defaults: the CC0 library is checked first; wallpapers and photos stay full-size images; sprites are made only \

@@ -3,7 +3,7 @@
 Two ways to run it (both need the token from <project>/.kiln/serve_token):
 - Inside the normal stdio MCP server: the first asset_pull starts a background HTTP file server.
 - `kiln-pull-server`: a standalone server for other machines. It speaks MCP over HTTP at /mcp
-  with only read-only tools (asset_pull, export_report, export_profiles, kiln_help), so another machine's
+  with only read-only tools (asset_pull, export_report, export_profiles, asset_find, kiln_help), so another machine's
   Claude Code can call asset_pull, and it serves the files. No tool that writes files or runs
   code is reachable over the network.
 
@@ -224,6 +224,22 @@ def run_pull_server() -> None:
     def export_profiles() -> list:
         """Available export profiles."""
         return exporter.list_profiles(p)
+
+    @mcp.tool()
+    def asset_find(query: str = "", type: str = "") -> str:
+        """Search Kiln's asset library (read-only). One line per asset: id | type | revision | tags |
+        description | needs_review. query matches the id, tags and description (all words);
+        type filters (sprite, tile, background, sfx, music, sample, model, animation, video).
+        Check this before asking Kiln to make anything."""
+        words = query.lower().split()
+        rows = []
+        for aid, e in sorted(p.load_manifest()["assets"].items()):
+            hay = " ".join([aid, e.get("description", ""), " ".join(e.get("tags", []))]).lower()
+            if type and e["type"] != type or not all(w in hay for w in words):
+                continue
+            rows.append(f"{aid} | {e['type']} | r{e['current_revision']} | {','.join(e.get('tags', []))} | "
+                        f"{e.get('description', '')[:90]} | {'needs_review' if e.get('needs_review') else 'approved'}")
+        return "\n".join(rows[:50]) or "No matching assets."
 
     @mcp.tool()
     def kiln_help(topic: str = "overview") -> str:

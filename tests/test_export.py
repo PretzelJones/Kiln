@@ -220,3 +220,12 @@ def test_server_instructions_carry_the_rules():
     from kiln.server import KILN_INSTRUCTIONS
     for phrase in ("library_find", "asset_pull", "shasum", "Never delete", "ios_native", "android", "Keep token use low", "model opus", "model_check"):
         assert phrase in KILN_INSTRUCTIONS
+
+
+def test_pull_server_tools_are_read_only_text():
+    import inspect
+    src = inspect.getsource(serve.run_pull_server)
+    for tool in ("asset_pull", "export_report", "export_profiles", "asset_find", "kiln_help"):
+        assert f"def {tool}(" in src
+    for writer in ("sprite_create", "model_create", "sfx_create", "asset_delete"):
+        assert writer not in src
