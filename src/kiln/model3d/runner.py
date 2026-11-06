@@ -826,7 +826,8 @@ def run_rig():
                 _key_bone(arm, "hinge", fr, rot=(sign * ang * t, 0, 0))
         elif name == "spin":
             for fr, t in ((1, 0.0), (49, 1.0)):
-                _key_bone(arm, "root", fr, rot=(0, 0, 2 * math.pi * t))
+                # the root bone points up the world Z axis, so its local Y is the vertical axis
+                _key_bone(arm, "root", fr, rot=(0, 2 * math.pi * t, 0))
             for fc in _fcurves(act):
                 for kp in fc.keyframe_points:
                     kp.interpolation = "LINEAR"
@@ -859,7 +860,7 @@ def run_rig():
                     _key_bone(arm, "hips", fr, loc=(0, 0, -0.01 * size * t))
             else:
                 for fr, t in ((1, 0), (25, 1), (49, 0)):
-                    _key_bone(arm, "root", fr, loc=(0, 0, 0.04 * size * t))
+                    _key_bone(arm, "root", fr, loc=(0, 0.04 * size * t, 0))  # local Y is world up
         elif name == "walk" and kind == "biped":
             for fr, t in ((1, 1), (13, -1), (25, 1)):
                 _key_bone(arm, "leg_L", fr, rot=(math.radians(28 * t), 0, 0))

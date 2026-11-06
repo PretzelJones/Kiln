@@ -14,6 +14,7 @@ from .audio import ops as sfx
 from .audio import samples as smp
 from .music import ops as mus
 from .image import ops as img
+from .image import convert
 from .library.library import Library
 from .library import use as libuse
 from .model3d import ops as m3d
@@ -33,6 +34,9 @@ MAKING ASSETS
 - Check the library first (library_find). If a CC0 asset fits, library_use it (import). If not, generate an \
 original: sprite_create, tileset_create, background_create, sfx_create, music_compose then music_render, \
 model_create.
+- When a reference picture exists (the app's own art, a Gemini image, a file the user dropped in \
+library/inbox/), build a sprite from it with sprite_from_image instead of drawing from scratch; it removes the \
+background, snaps to the palette and draws the outline. Then review it like any sprite.
 - Review before showing the user. Images: view the preview PNG and run palette_check; fix silhouette, \
 readability at 1x, palette and top-left lighting. Sounds: you can't hear, so read sfx_analyze (clipping, clicks, \
 length, muddy low end, loudness) and fix what the numbers show. 3D: view the preview sheet and model_check. \
@@ -234,6 +238,38 @@ def sprite_create(
     return _wrap(img.sprite_create, _project(), asset_id=asset_id, format=format, source=source,
                  width=width, height=height, frames=frames, seed=seed, tags=tags, type=type,
                  category=category, description=description, overwrite=overwrite)
+
+
+@mcp.tool()
+def sprite_from_image(
+    asset_id: str,
+    image: str,
+    width: int,
+    height: int | None = None,
+    background: str = "auto",
+    tolerance: int = 24,
+    align: str = "bottom",
+    alpha_threshold: int = 128,
+    outline: bool | None = None,
+    tags: list[str] | None = None,
+    type: str = "sprite",
+    category: str = "",
+    description: str = "",
+    overwrite: bool = False,
+) -> list:
+    """Convert any picture into a clean pixel-art sprite in the project style: removes a plain
+    background (or keeps the alpha channel), crops to the subject, downscales to width x height
+    (height defaults to the picture's aspect), snaps every pixel to the style.json palette and
+    draws the style's 1px outline. image: an image asset id, or a file inside the project folder
+    (for example library/inbox/snowman.png). background: auto | off | #rrggbb (the backdrop color
+    to flood out from the edges; tolerance is the per-channel color distance). align: bottom |
+    center. The result is an ordinary grid sprite, so sprite_revise can fix single pixels. Then
+    run the usual review loop: view the preview and palette_check."""
+    return _with_image(_wrap(convert.sprite_from_image, _project(), asset_id=asset_id, image=image,
+                             width=width, height=height, background=background, tolerance=tolerance,
+                             align=align, alpha_threshold=alpha_threshold, outline=outline, tags=tags,
+                             type=type, category=category, description=description,
+                             overwrite=overwrite))
 
 
 @mcp.tool()

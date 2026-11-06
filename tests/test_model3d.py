@@ -208,3 +208,33 @@ def test_bake_keeps_the_rig_deforming_and_spin_wobble_is_supported(proj):
                           "import bpy;print('MODS', [m.type for o in bpy.data.objects if o.type == 'MESH' "
                           "for m in o.modifiers])"], capture_output=True, text=True, timeout=120).stdout
     assert "MODS ['ARMATURE']" in out, out[-300:]
+
+
+@needs_blender
+def test_spin_and_idle_move_about_the_vertical_axis(proj):
+    import subprocess
+    tower = 'k.box("tower", (0.4, 0.4, 1.2), material=k.mat("m", "#ab5236"))\n'
+    ops.model_create(proj, asset_id="tower", script=tower)
+    ops.rig_basic(proj, "tower", "spin", ["spin", "idle"])
+    probe = """
+import bpy, json
+arm = next(o for o in bpy.data.objects if o.type == "ARMATURE")
+me = next(o for o in bpy.data.objects if o.type == "MESH")
+def zrange(action, frame):
+    act = bpy.data.actions[action]
+    arm.animation_data_create().action = act
+    if hasattr(arm.animation_data, "action_slot") and act.slots:
+        arm.animation_data.action_slot = act.slots[0]
+    bpy.context.scene.frame_set(frame)
+    ev = me.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
+    zs = [(me.matrix_world @ v.co).z for v in ev.vertices]
+    return [round(min(zs), 3), round(max(zs), 3)]
+print("PROBE", json.dumps({"spin": [zrange("spin", f) for f in (1, 13, 25)],
+                           "idle": [zrange("idle", f) for f in (1, 25)]}))
+"""
+    out = subprocess.run([BLENDER, "-b", str(proj.abs("models/tower.blend")), "--python-expr", probe],
+                         capture_output=True, text=True, timeout=120).stdout
+    r = json.loads(next(l for l in out.splitlines() if l.startswith("PROBE"))[6:])
+    assert r["spin"][1] == r["spin"][0] and r["spin"][2] == r["spin"][0]   # a vertical spin keeps the height range
+    (z0, z1), (u0, u1) = r["idle"]
+    assert u0 > z0 + 0.01 and (u1 - u0) == pytest.approx(z1 - z0, abs=1e-3)  # idle lifts, doesn't tilt
