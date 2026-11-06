@@ -9,6 +9,7 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver import Image
 from mcp.server.mcpserver.exceptions import ToolError
 
+from . import help as kiln_help_text
 from . import media
 from .audio import ops as sfx
 from .audio import samples as smp
@@ -34,9 +35,10 @@ MAKING ASSETS
 - Check the library first (library_find). If a CC0 asset fits, library_use it (import). If not, generate an \
 original: sprite_create, tileset_create, background_create, sfx_create, music_compose then music_render, \
 model_create.
-- When a reference picture exists (the app's own art, a Gemini image, a file the user dropped in \
-library/inbox/), build a sprite from it with sprite_from_image instead of drawing from scratch; it removes the \
-background, snaps to the palette and draws the outline. Then review it like any sprite.
+- Make only what was asked for. Never turn a picture into a sprite on your own; wallpapers and photos stay \
+full-size images. When a sprite is wanted and a reference picture exists (the app's own art, a Gemini image, a file \
+in library/inbox/), sprite_from_image converts it (background removed, palette-snapped, outlined); recommend it \
+when it fits, then review the result like any sprite. kiln_help(topic) gives a short briefing on how to work with Kiln.
 - Review before showing the user. Images: view the preview PNG and run palette_check; fix silhouette, \
 readability at 1x, palette and top-left lighting. Sounds: you can't hear, so read sfx_analyze (clipping, clicks, \
 length, muddy low end, loudness) and fix what the numbers show. 3D: view the preview sheet and model_check. \
@@ -88,6 +90,13 @@ def _wrap(fn, *args, **kwargs):
         return fn(*args, **kwargs)
     except KilnError as exc:
         raise ToolError(str(exc)) from exc
+
+
+@mcp.tool()
+def kiln_help(topic: str = "overview") -> str:
+    """Short briefing on what Kiln does and how to work with it. topic: overview | requests | tools |
+    limits. Call it once when you first work with Kiln; each topic is about 150 words."""
+    return kiln_help_text.get(topic)
 
 
 @mcp.tool()

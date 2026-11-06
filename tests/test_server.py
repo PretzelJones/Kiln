@@ -37,7 +37,7 @@ def test_tools_registered():
 
     assert anyio.run(go) == {
         "project_init", "asset_list", "asset_info", "asset_revert", "project_status",
-        "animation_register", "video_register", "video_render", "sprite_from_image",
+        "animation_register", "video_register", "video_render", "sprite_from_image", "kiln_help",
         "sprite_create", "sprite_revise", "sprite_preview", "palette_check", "compare",
         "tileset_create", "spritesheet_export", "background_create",
         "sfx_create", "sfx_revise", "sfx_variations", "sfx_analyze", "sfx_audition_page",
@@ -160,3 +160,10 @@ def test_http_transport_auth_and_health(tmp_path):
     finally:
         proc.terminate()
         proc.wait(timeout=10)
+
+
+def test_kiln_help_topics_are_short_and_known():
+    from kiln import help as h
+    for t in ("overview", "requests", "tools", "limits"):
+        assert 20 < len(h.get(t).split()) < 200, t
+    assert "Unknown topic" in h.get("nope") and h.get("") == h.get("overview")
