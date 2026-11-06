@@ -3,7 +3,7 @@
 Two ways to run it (both need the token from <project>/.kiln/serve_token):
 - Inside the normal stdio MCP server: the first asset_pull starts a background HTTP file server.
 - `kiln-pull-server`: a standalone server for other machines. It speaks MCP over HTTP at /mcp
-  with only read-only tools (asset_pull, export_report, export_profiles), so another machine's
+  with only read-only tools (asset_pull, export_report, export_profiles, kiln_help), so another machine's
   Claude Code can call asset_pull, and it serves the files. No tool that writes files or runs
   code is reachable over the network.
 
@@ -224,6 +224,13 @@ def run_pull_server() -> None:
     def export_profiles() -> list:
         """Available export profiles."""
         return exporter.list_profiles(p)
+
+    @mcp.tool()
+    def kiln_help(topic: str = "overview") -> str:
+        """Short briefing on what Kiln makes and how to ask it for work. topic: overview | requests |
+        tools | limits."""
+        from .. import help as kiln_help_text
+        return kiln_help_text.get(topic)
 
     @mcp.custom_route("/health", methods=["GET"])
     async def health(request):
