@@ -559,3 +559,42 @@ def test_shape_helpers_build_and_pass_check(proj):
             "wall", "fence_0", "fence_1", "fence_2", "fence_3", "fence_4", "cake"])["objects"]}
     for n in ("heart", "vase", "rope", "trim", "wall", "fence_4", "cake"):
         assert n in objs
+
+
+TWO_MATS = '''
+wood = k.mat("wood", "#ab5236", roughness=0.85)
+lamp = k.mat("lamp", "#ffd000", emission="#ffd000", emission_strength=2.0)
+base = k.box("base", (0.8, 0.8, 0.4), material=wood)
+top = k.box("top", (0.4, 0.4, 0.3), location=(0, 0, 0.4), material=lamp)
+k.parent(top, base)
+'''
+
+
+@needs_blender
+def test_bake_per_material_and_emission_in_glb_and_usdz(proj):
+    import zipfile
+    ops.model_create(proj, asset_id="lamp", script=TWO_MATS)
+    ops.texture_bake(proj, "lamp", ["base_color", "emission"], size=128, samples=1, per_material=True)
+    names = {Path(x).name for x in proj.get("lamp").parts}
+    assert {"base_wood_base_color.png", "top_lamp_base_color.png",
+            "top_lamp_emission.png", "base_wood_emission.png"} <= names or \
+        len([n for n in names if n.endswith("_emission.png")]) == 2
+    glb = proj.abs(f"models/lamp.parts/lamp.glb").read_bytes()
+    clen = int.from_bytes(glb[12:16], "little")
+    g = json.loads(glb[20:20 + clen])
+    mats = [m for m in g["materials"] if "emissiveTexture" in m]
+    assert len(g["materials"]) == 2 and len(mats) == 2
+    assert len({m["pbrMetallicRoughness"]["baseColorTexture"]["index"] for m in g["materials"]}) == 2
+    job_dir = blender.new_job_dir()
+    try:
+        import shutil
+        from kiln.util import write_json
+        shutil.copy2(proj.abs(proj.get("lamp").master), job_dir / "input.blend")
+        write_json(job_dir / "job.json", {"mode": "open", "blend_in": "input.blend",
+                                          "export": {"usdz": "model.usdz"}})
+        blender.run_job(proj, job_dir)
+        z = zipfile.ZipFile(job_dir / "out" / "model.usdz")
+        pngs = [n for n in z.namelist() if n.endswith(".png")]
+        assert len(pngs) == 4, z.namelist()  # base color + emission for both materials
+    finally:
+        shutil.rmtree(job_dir, ignore_errors=True)

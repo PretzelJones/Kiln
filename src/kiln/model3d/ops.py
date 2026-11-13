@@ -19,7 +19,8 @@ from .. import review as review_mod
 from ..review import Review
 from . import blender
 
-MAPS = ("base_color", "normal", "roughness", "ao")
+MAPS = ("base_color", "normal", "roughness", "ao", "emission")
+DEFAULT_MAPS = ("base_color", "normal", "roughness", "ao")
 RIG_TYPES = ("hinge", "spin", "biped", "static")
 
 
@@ -214,7 +215,7 @@ def _ops_job(p: Project, job: dict, job_dir: Path, ops: list[dict]) -> None:
             for i, (mname, inp) in enumerate((op.get("inputs") or {}).items()):
                 inputs[mname] = {**inp, "path": _image_input(p, inp["asset"], job_dir, i)}
             job["bake"] = {"maps": op["maps"], "size": op["size"], "samples": op.get("samples", 32),
-                           "inputs": inputs}
+                           "inputs": inputs, "per_material": bool(op.get("per_material"))}
         elif name == "lod":
             job["lod"] = {"levels": op["levels"]}
         elif name == "rig":
@@ -560,8 +561,8 @@ def model_check(p: Project, asset_id: str, base: str | None = None, size: list |
 
 def texture_bake(p: Project, asset_id: str, maps: list[str] | None = None, size: int = 512,
                  inputs: dict | None = None, samples: int = 32, worker: str = "auto",
-                 rv: Review | None = None) -> dict[str, Any]:
-    maps = list(maps or MAPS)
+                 rv: Review | None = None, per_material: bool = False) -> dict[str, Any]:
+    maps = list(maps or DEFAULT_MAPS)
     bad = [m for m in maps if m not in MAPS]
     if bad:
         raise KilnError(f"Unknown maps {bad}; choose from {list(MAPS)}.")
@@ -573,7 +574,10 @@ def texture_bake(p: Project, asset_id: str, maps: list[str] | None = None, size:
             raise KilnError("inputs: {material name or '*': {'asset': image asset id[:tile], "
                             "'scale': 1, 'pixelated': true, 'tint': true}}")
     op = {"op": "bake", "maps": maps, "size": size, "inputs": inputs, "samples": samples}
-    return _derived(p, asset_id, op, f"baked {', '.join(maps)} @ {size}",
+    if per_material:
+        op["per_material"] = True
+    return _derived(p, asset_id, op, f"baked {', '.join(maps)} @ {size}"
+                    + (" per material" if per_material else ""),
                     keep=lambda n: n.startswith("lod_"), worker=worker, rv=rv)
 
 

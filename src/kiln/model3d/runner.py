@@ -596,12 +596,70 @@ def ensure_bake_uvs(o):
     return False
 
 
+def per_material_uvs(o):
+    """New UV layer where each material slot's faces are unwrapped on their own over 0-1."""
+    me = o.data
+    uvl = me.uv_layers.new(name="KilnBake")
+    me.uv_layers.active = uvl
+    uvl.active_render = True
+    for other in bpy.context.view_layer.objects:
+        other.select_set(False)
+    o.hide_set(False)
+    o.select_set(True)
+    bpy.context.view_layer.objects.active = o
+    with bpy.context.temp_override(object=o, active_object=o, selected_objects=[o],
+                                   selected_editable_objects=[o]):
+        bpy.ops.object.mode_set(mode="EDIT")
+        for i in range(len(o.material_slots)):
+            o.active_material_index = i
+            bpy.ops.mesh.select_all(action="DESELECT")
+            bpy.ops.object.material_slot_select()
+            bpy.ops.uv.smart_project(island_margin=0.02)
+        bpy.ops.object.mode_set(mode="OBJECT")
+    for other in [l for l in me.uv_layers if l.name != "KilnBake"]:
+        me.uv_layers.remove(other)
+
+
 def gltf_output_group():
     ng = bpy.data.node_groups.get("glTF Material Output")
     if ng is None:
         ng = bpy.data.node_groups.new("glTF Material Output", "ShaderNodeTree")
         ng.interface.new_socket("Occlusion", in_out="INPUT", socket_type="NodeSocketFloat")
     return ng
+
+
+def baked_material(name, imgs):
+    bm_mat = bpy.data.materials.new(name)
+    try:
+        bm_mat.use_nodes = True
+    except AttributeError:
+        pass
+    nt = bm_mat.node_tree
+    bsdf = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED")
+
+    def tex(mp, noncolor):
+        t = nt.nodes.new("ShaderNodeTexImage")
+        t.image = imgs[mp][0]
+        if noncolor:
+            t.image.colorspace_settings.name = "Non-Color"
+        return t
+
+    if "base_color" in imgs:
+        nt.links.new(tex("base_color", False).outputs["Color"], bsdf.inputs["Base Color"])
+    if "roughness" in imgs:
+        nt.links.new(tex("roughness", True).outputs["Color"], bsdf.inputs["Roughness"])
+    if "normal" in imgs:
+        nm = nt.nodes.new("ShaderNodeNormalMap")
+        nt.links.new(tex("normal", True).outputs["Color"], nm.inputs["Color"])
+        nt.links.new(nm.outputs["Normal"], bsdf.inputs["Normal"])
+    if "ao" in imgs:
+        grp = nt.nodes.new("ShaderNodeGroup")
+        grp.node_tree = gltf_output_group()
+        nt.links.new(tex("ao", True).outputs["Color"], grp.inputs["Occlusion"])
+    if "emission" in imgs:
+        nt.links.new(tex("emission", False).outputs["Color"], bsdf.inputs["Emission Color"])
+        bsdf.inputs["Emission Strength"].default_value = 1.0
+    return bm_mat
 
 
 def run_bake():
@@ -650,72 +708,64 @@ def run_bake():
                 nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
     baked = {}
     t0 = time.time()
+    per_mat = bool(b.get("per_material"))
+    kinds = {"base_color": "DIFFUSE", "normal": "NORMAL", "roughness": "ROUGHNESS", "ao": "AO",
+             "emission": "EMIT"}
     for o in meshes():
-        made_uv = ensure_bake_uvs(o)
-        imgs = {}
-        for mp in maps:
-            img = bpy.data.images.new(f"{o.name}_{mp}", size, size, alpha=False,
-                                      float_buffer=False, is_data=mp in ("normal", "roughness", "ao"))
-            nodes = []
-            for m in o.data.materials:
-                if not m:
-                    continue
-                n = m.node_tree.nodes.new("ShaderNodeTexImage")
-                n.image = img
-                m.node_tree.nodes.active = n
-                nodes.append((m, n))
-            for ob in bpy.context.scene.objects:
-                ob.select_set(ob == o)
-            bpy.context.view_layer.objects.active = o
-            kind = {"base_color": "DIFFUSE", "normal": "NORMAL", "roughness": "ROUGHNESS",
-                    "ao": "AO"}[mp]
-            kw = {"type": kind, "margin": 4}
-            if kind == "DIFFUSE":
-                kw["pass_filter"] = {"COLOR"}
-            if kind == "NORMAL":
-                kw["normal_space"] = "TANGENT"
-            bpy.ops.object.bake(**kw)
-            fname = f"{k_safe(o.name)}_{mp}.png"
-            img.filepath_raw = os.path.join(OUT, fname)
-            img.file_format = "PNG"
-            img.save()
-            for m, n in nodes:
-                m.node_tree.nodes.remove(n)
-            imgs[mp] = (img, fname)
-        # replace materials with one baked material
-        bm_mat = bpy.data.materials.new(f"{o.name}_baked")
-        try:
-            bm_mat.use_nodes = True
-        except AttributeError:
-            pass
-        nt = bm_mat.node_tree
-        bsdf = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED")
-        if "base_color" in imgs:
-            t = nt.nodes.new("ShaderNodeTexImage")
-            t.image = imgs["base_color"][0]
-            nt.links.new(t.outputs["Color"], bsdf.inputs["Base Color"])
-        if "roughness" in imgs:
-            t = nt.nodes.new("ShaderNodeTexImage")
-            t.image = imgs["roughness"][0]
-            t.image.colorspace_settings.name = "Non-Color"
-            nt.links.new(t.outputs["Color"], bsdf.inputs["Roughness"])
-        if "normal" in imgs:
-            t = nt.nodes.new("ShaderNodeTexImage")
-            t.image = imgs["normal"][0]
-            t.image.colorspace_settings.name = "Non-Color"
-            nm = nt.nodes.new("ShaderNodeNormalMap")
-            nt.links.new(t.outputs["Color"], nm.inputs["Color"])
-            nt.links.new(nm.outputs["Normal"], bsdf.inputs["Normal"])
-        if "ao" in imgs:
-            t = nt.nodes.new("ShaderNodeTexImage")
-            t.image = imgs["ao"][0]
-            t.image.colorspace_settings.name = "Non-Color"
-            grp = nt.nodes.new("ShaderNodeGroup")
-            grp.node_tree = gltf_output_group()
-            nt.links.new(t.outputs["Color"], grp.inputs["Occlusion"])
-        o.data.materials.clear()
-        o.data.materials.append(bm_mat)
-        baked[o.name] = {"maps": {mp: fn for mp, (_, fn) in imgs.items()}, "new_uvs": made_uv}
+        if per_mat:
+            per_material_uvs(o)
+            made_uv = True
+            groups = [(i, m) for i, m in enumerate(o.data.materials) if m]
+        else:
+            made_uv = ensure_bake_uvs(o)
+            groups = [(None, None)]
+        out_maps, out_mats = {}, {}
+        for gi, gm in groups:
+            suffix = f"_{k_safe(gm.name)}" if per_mat else ""
+            imgs = {}
+            for mp in maps:
+                img = bpy.data.images.new(f"{o.name}{suffix}_{mp}", size, size, alpha=False,
+                                          float_buffer=False,
+                                          is_data=mp in ("normal", "roughness", "ao"))
+                scratch = bpy.data.images.new("_scratch", 4, 4) if per_mat else None
+                nodes = []
+                for m in o.data.materials:
+                    if not m:
+                        continue
+                    n = m.node_tree.nodes.new("ShaderNodeTexImage")
+                    # per material: other slots bake into a scratch image, only this slot's faces
+                    # land in img
+                    n.image = scratch if (per_mat and m is not gm) else img
+                    m.node_tree.nodes.active = n
+                    nodes.append((m, n))
+                for ob in bpy.context.scene.objects:
+                    ob.select_set(ob == o)
+                bpy.context.view_layer.objects.active = o
+                kw = {"type": kinds[mp], "margin": 4}
+                if kinds[mp] == "DIFFUSE":
+                    kw["pass_filter"] = {"COLOR"}
+                if kinds[mp] == "NORMAL":
+                    kw["normal_space"] = "TANGENT"
+                bpy.ops.object.bake(**kw)
+                fname = f"{k_safe(o.name)}{suffix}_{mp}.png"
+                img.filepath_raw = os.path.join(OUT, fname)
+                img.file_format = "PNG"
+                img.save()
+                for m, n in nodes:
+                    m.node_tree.nodes.remove(n)
+                if scratch:
+                    bpy.data.images.remove(scratch)
+                imgs[mp] = (img, fname)
+            out_mats[gi] = baked_material(f"{o.name}{suffix}_baked", imgs)
+            for mp, (_, fn) in imgs.items():
+                out_maps[f"{gm.name}.{mp}" if per_mat else mp] = fn
+        if per_mat:
+            for gi, bm_mat in out_mats.items():
+                o.data.materials[gi] = bm_mat
+        else:
+            o.data.materials.clear()
+            o.data.materials.append(out_mats[None])
+        baked[o.name] = {"maps": out_maps, "new_uvs": made_uv}
     RESULT["times"]["bake"] = round(time.time() - t0, 3)
     return {"objects": baked, "size": size, "maps": maps}
 

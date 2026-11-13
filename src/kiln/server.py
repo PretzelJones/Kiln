@@ -886,9 +886,11 @@ def texture_bake(asset_id: str, maps: list[str] | None = None, size: int = 512,
                  inputs: dict | None = None, samples: int = 32, worker: str = "auto", project: str | None = None,
                  review: str | None = None, views: list[str | dict] | None = None,
                  render: str | None = None, tile: int | None = None, image: bool = True,
-                 display_px: int | None = None, closeup_part: str | None = None) -> list:
-    """Bake base_color, normal, roughness and ao maps with Cycles (GPU if available) and replace
-    each object's materials with one baked material (AO wired for glTF). inputs feed image-module
+                 display_px: int | None = None, closeup_part: str | None = None,
+                 per_material: bool = False) -> list:
+    """Bake base_color, normal, roughness and ao maps (optional: emission, kept in GLB/USDZ) with
+    Cycles (GPU if available) and replace each object's materials with one baked material (AO
+    wired for glTF). per_material=true: no combined atlas; one texture set (own UVs, size) per material. inputs feed image-module
     textures in first: {"<material name or *>": {"asset": "<image asset id>[:<tile name>]",
     "scale": 1.0, "pixelated": true, "tint": true}} (box-projected, multiplied with the material
     color when tint). Objects without clean UVs get a new non-overlapping UV map. worker: auto (the
@@ -896,7 +898,7 @@ def texture_bake(asset_id: str, maps: list[str] | None = None, size: int = 512,
     Review image params: see model_preview."""
     rv = _review(review, views, render, tile, image, display_px, closeup_part)
     return _with_image(_wrap(m3d.texture_bake, _project(project=project), asset_id, maps, size, inputs, samples,
-                             worker=worker, rv=rv))
+                             worker=worker, rv=rv, per_material=per_material))
 
 
 @mcp.tool()
