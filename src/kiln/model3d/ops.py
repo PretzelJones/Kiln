@@ -60,14 +60,17 @@ def _preview_cfg(textured_engine="eevee", size=256, rv: Review | None = None):
         raise KilnError("textured_engine must be eevee, cycles or workbench.")
     if rv is not None and rv.custom:  # only the requested views and modes, no animation strips
         cfg = {"modes": list(rv.modes), "textured_engine": textured_engine, "size": rv.render_px,
-               "views": [[a, e] for a, e, _ in rv.views], "max_actions": 0}
+               "views": [[a, e] for a, e, _ in rv.views], "max_actions": 0, "glass": rv.glass}
         if rv.part:
             cfg["only_parts"] = [rv.part]
         return cfg
     if not 64 <= int(size) <= 1024:
         raise KilnError("size must be 64..1024.")
-    return {"modes": ["solid", "wireframe", "textured"], "textured_engine": textured_engine,
-            "size": int(size)}
+    cfg = {"modes": ["solid", "wireframe", "textured"], "textured_engine": textured_engine,
+           "size": int(size)}
+    if rv is not None and rv.glass != "ghost":  # runner default is ghost
+        cfg["glass"] = rv.glass
+    return cfg
 
 
 def glb_info(data: bytes) -> dict:

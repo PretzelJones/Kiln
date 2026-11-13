@@ -484,6 +484,18 @@ def wire_copies(radius):
     return copies
 
 
+def glass_objects():
+    return [o for o in meshes() if any(m and k.material_alpha(m) < 1.0 for m in o.data.materials)]
+
+
+def set_glass_view(objs, how):
+    """Clay/wire views: ghost (object-color alpha 0.25) or hide transparent objects."""
+    for o in objs:
+        o.hide_render = how == "hide"
+        if how == "ghost":
+            o.color = (*o.color[:3], 0.25)
+
+
 VIEWS = [(az, 25) for az in range(0, 360, 45)] + [(0, 90)]
 
 
@@ -500,6 +512,8 @@ def run_preview():
     center = (lo + hi) / 2
     radius = max((hi - lo).length / 2, 0.01)
     lights = setup_lights(center, radius)
+    glass_mode = p.get("glass", "ghost")
+    glass_objs = glass_objects() if glass_mode != "show" else []
     frames = {}
     times = {}
     for mode in modes:
@@ -507,13 +521,25 @@ def run_preview():
         wires = []
         if mode == "solid":
             configure("BLENDER_WORKBENCH", size, 1)
-            bpy.context.scene.display.shading.color_type = "SINGLE"
-            bpy.context.scene.display.shading.single_color = (0.8, 0.8, 0.78)
+            if glass_objs:  # per-object alpha needs OBJECT color
+                for o in meshes():
+                    o.color = (0.8, 0.8, 0.78, 1)
+                set_glass_view(glass_objs, glass_mode)
+                bpy.context.scene.display.shading.color_type = "OBJECT"
+            else:
+                bpy.context.scene.display.shading.color_type = "SINGLE"
+                bpy.context.scene.display.shading.single_color = (0.8, 0.8, 0.78)
         elif mode == "wireframe":
             configure("BLENDER_WORKBENCH", size, 1)
             wires = wire_copies(radius)
             bpy.context.scene.display.shading.color_type = "OBJECT"
+            if glass_objs:  # ghost: the solid copy goes translucent, its wire stays; hide: both
+                set_glass_view([o for o in glass_objs], glass_mode)
+                if glass_mode == "hide":
+                    set_glass_view([c for c in wires if c in glass_objects()], "hide")
         else:
+            for o in glass_objs:  # textured shows the real material
+                o.hide_render = False
             configure(tex_engine, size, p.get("samples", 32 if tex_engine == "CYCLES" else 16))
         files = []
         for i, (az, el) in enumerate(views):
@@ -719,6 +745,9 @@ def run_bake():
         else:
             made_uv = ensure_bake_uvs(o)
             groups = [(None, None)]
+        alphas = {None: min([k.material_alpha(m) for m in o.data.materials if m] or [1.0])
+                  if all(k.material_alpha(m) < 1 for m in o.data.materials if m) else 1.0}
+        alphas.update({gi: k.material_alpha(gm) for gi, gm in groups if gm})
         out_maps, out_mats = {}, {}
         for gi, gm in groups:
             suffix = f"_{k_safe(gm.name)}" if per_mat else ""
@@ -757,6 +786,8 @@ def run_bake():
                     bpy.data.images.remove(scratch)
                 imgs[mp] = (img, fname)
             out_mats[gi] = baked_material(f"{o.name}{suffix}_baked", imgs)
+            if alphas.get(gi, 1.0) < 1.0:  # keep glass transparent after the bake
+                k.set_alpha(out_mats[gi], alphas[gi])
             for mp, (_, fn) in imgs.items():
                 out_maps[f"{gm.name}.{mp}" if per_mat else mp] = fn
         if per_mat:

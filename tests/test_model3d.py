@@ -598,3 +598,61 @@ def test_bake_per_material_and_emission_in_glb_and_usdz(proj):
         assert len(pngs) == 4, z.namelist()  # base color + emission for both materials
     finally:
         shutil.rmtree(job_dir, ignore_errors=True)
+
+
+GLASS_SCRIPT = """
+red = k.mat("red", "#cc2222", emission=("#ff0000", 2.5))
+gl = k.glass("gl", "#88ccff", 0.3)
+k.box("inner", (0.3, 0.3, 0.3), (0, 0, 0.1), material=red)
+k.sphere("dome", 0.5, 24, material=gl)
+k.wedge("roof", (0.4, 0.4, 0.2), (1.2, 0, 0), material=red)
+"""
+
+
+def _glb_json(path):
+    d = Path(path).read_bytes()
+    return json.loads(d[20:20 + int.from_bytes(d[12:16], "little")])
+
+
+def test_style_3d_partial_segments_keep_other_defaults():
+    from kiln import style as style_mod
+    st = style_mod.default_style("x")
+    st["3d"] = {"segments": {"cylinder": 24}}
+    t = style_mod.style_3d(st)
+    assert t["segments"] == {"cylinder": 24, "sphere": 12, "cone": 12}
+
+
+def test_review_glass_option():
+    from kiln import review as R
+    assert R.resolve("rough").glass == "ghost" and R.resolve(None).glass == "ghost"
+    assert R.resolve("rough", glass="hide").glass == "hide"
+    with pytest.raises(KilnError):
+        R.resolve("rough", glass="x")
+
+
+@needs_blender
+def test_glass_wedge_emission_ghost_bake_and_exports(proj):
+    import shutil
+    import zipfile
+    from kiln import review as R
+    from kiln.util import write_json
+    r = ops.model_create(proj, asset_id="gl", script=GLASS_SCRIPT, rv=R.resolve("rough"))
+    assert r["_png"][:4] == b"\x89PNG"
+    assert not [w for w in r["check"]["warnings"] if "overlap" in w], r["check"]["warnings"]
+    g = _glb_json(proj.abs("models/gl.parts/gl.glb"))
+    modes = {m["name"]: m.get("alphaMode") for m in g["materials"]}
+    assert modes["gl"] == "BLEND" and modes["red"] is None
+    assert [m for m in g["materials"] if m["name"] == "red"][0]["emissiveFactor"][0] > 0
+    job_dir = blender.new_job_dir()
+    try:
+        shutil.copy2(proj.abs(proj.get("gl").master), job_dir / "input.blend")
+        write_json(job_dir / "job.json", {"mode": "open", "blend_in": "input.blend",
+                                          "export": {"usdz": "model.usdz"}})
+        blender.run_job(proj, job_dir)
+        usd = zipfile.ZipFile(job_dir / "out" / "model.usdz").read("model.usdc")
+        assert b"opacity" in usd
+    finally:
+        shutil.rmtree(job_dir, ignore_errors=True)
+    ops.texture_bake(proj, "gl", ["base_color"], size=128, samples=1, per_material=True)
+    g = _glb_json(proj.abs("models/gl.parts/gl.glb"))
+    assert sorted(m.get("alphaMode") or "" for m in g["materials"]).count("BLEND") == 1

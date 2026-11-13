@@ -200,7 +200,10 @@ def audio_style(style: dict[str, Any]) -> dict[str, Any]:
 
 def style_3d(style: dict[str, Any]) -> dict[str, Any]:
     """3d section with defaults filled in (palette only when the style defines one)."""
-    return {**copy.deepcopy(DEFAULT_3D), **(normalize_style(style).get("3d") or {})}
+    t = {**copy.deepcopy(DEFAULT_3D), **(normalize_style(style).get("3d") or {})}
+    for key in ("segments", "bevel", "shading"):  # a partial section keeps the other default keys
+        t[key] = {**DEFAULT_3D[key], **((normalize_style(style).get("3d") or {}).get(key) or {})}
+    return t
 
 
 def palette_3d(style: dict[str, Any]) -> list[str]:

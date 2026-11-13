@@ -63,6 +63,7 @@ class Review:
     display_px: int | None = None  # in_app only
     image: bool = True
     part: str | None = None    # closeup only
+    glass: str = "ghost"       # clay/wire views: transparent materials ghost | hide | show
 
     @property
     def in_app(self) -> bool:
@@ -120,17 +121,20 @@ def _parse_modes(render: Any) -> tuple:
 
 def resolve(review: str | None = None, views: list | None = None, render: Any = None,
             tile: int | None = None, image: bool = True, display_px: int | None = None,
-            closeup_part: str | None = None) -> Review:
+            closeup_part: str | None = None, glass: str | None = None) -> Review:
     """Turn the tool params into a Review. Nothing custom passed = today's behavior exactly.
     Explicit views / render / tile override the preset's values."""
     if review is not None and review not in PRESETS:
         raise KilnError(f"review must be one of {sorted(PRESETS)}.")
+    glass = "ghost" if glass is None else str(glass).lower()
+    if glass not in ("ghost", "hide", "show"):
+        raise KilnError("glass must be ghost, hide or show.")
     if review is None and display_px is not None:
         review = "in_app"
     if review is None and closeup_part is not None:
         review = "closeup"
     if review is None and views is None and render is None and tile is None:
-        return Review(image=bool(image))
+        return Review(image=bool(image), glass=glass)
     base = PRESETS.get(review) or {"views": list(DEFAULT_VIEWS), "modes": ["textured"],
                                    "tile": DEFAULT_TILE}
     vs = views if views is not None else base["views"]
@@ -160,4 +164,4 @@ def resolve(review: str | None = None, views: list | None = None, render: Any = 
     elif closeup_part is not None:
         raise KilnError("closeup_part only applies to review=closeup.")
     return Review(custom=True, preset=review, views=parsed, modes=modes, tile=t,
-                  display_px=display, image=bool(image), part=part)
+                  display_px=display, image=bool(image), part=part, glass=glass)

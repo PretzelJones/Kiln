@@ -62,6 +62,7 @@ def _hex(c) -> tuple[float, float, float, float]:
 
 def mat(name: str, color=None, roughness: float = 0.7, metallic: float = 0.0,
         emission=None, emission_strength: float = 0.0):
+    """emission: color, or (color, strength); a plain color uses emission_strength."""
     m = bpy.data.materials.get(name) or bpy.data.materials.new(name)
     try:
         m.use_nodes = True
@@ -77,6 +78,9 @@ def mat(name: str, color=None, roughness: float = 0.7, metallic: float = 0.0,
     bsdf.inputs["Roughness"].default_value = roughness
     bsdf.inputs["Metallic"].default_value = metallic
     if emission is not None:
+        if isinstance(emission, (tuple, list)):
+            _need(len(emission) == 2, "emission must be a color or (color, strength)")
+            emission, emission_strength = emission[0], float(emission[1])
         for key in ("Emission Color", "Emission"):
             if key in bsdf.inputs:
                 bsdf.inputs[key].default_value = _hex(emission)
@@ -84,6 +88,38 @@ def mat(name: str, color=None, roughness: float = 0.7, metallic: float = 0.0,
         if "Emission Strength" in bsdf.inputs:
             bsdf.inputs["Emission Strength"].default_value = emission_strength
     m.diffuse_color = col  # Workbench 'MATERIAL' color
+    return m
+
+
+def set_alpha(m, alpha: float):
+    """Principled alpha + blended render/blend mode (glTF exports alphaMode BLEND)."""
+    bsdf = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+    bsdf.inputs["Alpha"].default_value = alpha
+    if hasattr(m, "surface_render_method"):
+        m.surface_render_method = "BLENDED"
+    if hasattr(m, "blend_method"):
+        try:
+            m.blend_method = "BLEND"
+        except (TypeError, AttributeError):
+            pass
+    d = tuple(m.diffuse_color)
+    m.diffuse_color = (d[0], d[1], d[2], alpha)
+
+
+def material_alpha(m) -> float:
+    """Constant Principled alpha of a material (1.0 when opaque, linked or without nodes)."""
+    nt = getattr(m, "node_tree", None)
+    bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None) if nt else None
+    if bsdf is None or bsdf.inputs["Alpha"].is_linked:
+        return 1.0
+    return float(bsdf.inputs["Alpha"].default_value)
+
+
+def glass(name: str, color=None, alpha: float = 0.3, roughness: float = 0.05):
+    """Transparent material: alpha 0..1 (exports as glTF alphaMode BLEND; USDZ keeps opacity)."""
+    _need(0.0 <= alpha <= 1.0, "alpha must be 0..1")
+    m = mat(name, color, roughness)
+    set_alpha(m, alpha)
     return m
 
 
@@ -312,19 +348,31 @@ def torus(name: str, major: float = 0.5, minor: float = 0.15, segments: int | No
 
 
 def wedge(name: str, size=(1, 1, 1), location=(0, 0, 0), material=None):
-    """Triangular prism (ramp): full height at -Y, zero at +Y."""
+    """Triangular prism: base on z=0 (origin at base center), ridge along X at -Y (full height sz),
+    sloping down to zero at +Y; triangle ends at +-X. Each face gets its own UV island."""
     sx, sy, sz = size
     bm = bmesh.new()
-    _uv(bm)
+    uv = _uv(bm)
     pts = [(-sx / 2, -sy / 2, 0), (sx / 2, -sy / 2, 0), (sx / 2, sy / 2, 0), (-sx / 2, sy / 2, 0),
            (-sx / 2, -sy / 2, sz), (sx / 2, -sy / 2, sz)]
     v = [bm.verts.new(p) for p in pts]
-    for f in ((0, 3, 2, 1), (0, 1, 5, 4), (1, 2, 5), (0, 4, 3), (3, 4, 5, 2)):
-        bm.faces.new([v[i] for i in f])
+    faces = [bm.faces.new([v[i] for i in f])
+             for f in ((0, 3, 2, 1), (0, 1, 5, 4), (1, 2, 5), (0, 4, 3), (3, 4, 5, 2))]
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    ob = _object(name, bm, material, location)
-    box_uv(ob)
-    return ob
+    for n, f in enumerate(faces):  # 3x2 atlas, one cell per face, uniform scale inside the cell
+        n_ = f.normal
+        e1 = (f.verts[1].co - f.verts[0].co).normalized()
+        e2 = n_.cross(e1).normalized()
+        pr = [(l.vert.co.dot(e1), l.vert.co.dot(e2)) for l in f.loops]
+        x0, y0 = min(p[0] for p in pr), min(p[1] for p in pr)
+        w = max(max(p[0] for p in pr) - x0, 1e-9)
+        h = max(max(p[1] for p in pr) - y0, 1e-9)
+        cell, m = 1 / 3, 0.02
+        sc = (cell - 2 * m) / max(w, h)
+        ox, oy = (n % 3) * cell + m, (n // 3) * 0.5 + m
+        for l, (px, py) in zip(f.loops, pr):
+            l[uv].uv = (ox + (px - x0) * sc, oy + (py - y0) * sc)
+    return _object(name, bm, material, location)
 
 
 def add_bevel(ob, width: float = 0.02, segments: int | None = None, angle_deg: float = 30):

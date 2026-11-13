@@ -396,8 +396,8 @@ def _with_image(res: dict) -> ImgOut:
     return [res, Image(data=data, format="png")] if data else [res]
 
 
-def _review(review, views, render, tile, image, display_px, closeup_part):
-    return _wrap(review_mod.resolve, review, views, render, tile, image, display_px, closeup_part)
+def _review(review, views, render, tile, image, display_px, closeup_part, glass=None):
+    return _wrap(review_mod.resolve, review, views, render, tile, image, display_px, closeup_part, glass)
 
 
 @mcp.tool()
@@ -970,7 +970,7 @@ def model_create(
     parts: dict[str, str] | None = None,
     review: str | None = None, views: list[str | dict] | None = None, render: str | None = None,
     tile: int | None = None, image: bool = True, display_px: int | None = None,
-    closeup_part: str | None = None,
+    closeup_part: str | None = None, glass: str | None = None,
     tier: str | None = None,
 ) -> ImgOut:
     """Build a 3D model by running a bpy script in headless Blender. Saves a .blend master and a
@@ -980,13 +980,16 @@ def model_create(
     The script starts from an empty metric scene (Z up in Blender, 1 unit = 1 m). Globals: bpy,
     bmesh, math, random (seeded), Vector, Matrix, SEED, PALETTE (style.json hex colors), STYLE
     (style.json 3d settings) and `k`, a helper module:
-      k.mat(name, color="#hex" | palette name, roughness, metallic, emission=None)  # names: style 3d.palette
+      k.mat(name, color="#hex" | palette name, roughness, metallic, emission="#hex"|("#hex", strength))  # names: style 3d.palette
                                                       # (PALETTE_NAMES); k.mat("gingerbread") = that color
       k.box(name, (x, y, z), location=(..), bevel=0.0, material=m)    # bottom at origin z
       k.cylinder(name, radius, depth, vertices=None, location, axis="Z"|"X"|"Y", material)
       k.cone(...), k.sphere(name, radius, segments), k.torus(name, major, minor); k.smooth(obj, angle=30)
       (segments, bevel segments and shading default from style 3d.segments/bevel/shading)
       k.wedge(name, (x, y, z), location, material); k.add_bevel(obj, width, segments)
+      k.glass(name, color, alpha=0.3)  # transparent material (GLB BLEND, USDZ opacity)
+      Origin: box/cylinder/cone/sphere/torus/wedge sit with the origin at bottom-center (on_ground=False
+      or cylinder axis X/Y = center). Wedge: ridge along X at -Y (full height), slopes to +Y, base z=0.
       k.box_uv(obj, size); k.parent(child, parent); k.join([objs], name)
       k.origin_bottom(obj); k.origin_at(obj, point); k.image_material(name, png_path)
     Shapes (material = object or palette name; segments/bevel/shading from style):
@@ -1006,9 +1009,9 @@ def model_create(
     namespace, each tagged with its name so one part can later be revised (model_revise part=)
     or previewed alone (model_preview only_parts=) without resending the rest.
     style: optional style name from style_list; default is the project's style.
-    Review image params (review, views, render, tile, image, display_px, closeup_part): see
+    Review image params (review, views, render, tile, image, display_px, closeup_part, glass): see
     model_preview. Default sheet unchanged."""
-    rv = _review(review, views, render, tile, image, display_px, closeup_part)
+    rv = _review(review, views, render, tile, image, display_px, closeup_part, glass)
     res = _wrap(m3d.model_create, _project(style, project), asset_id=asset_id, script=script, seed=seed,
                 tags=tags, category=category, description=description, overwrite=overwrite, parts=parts,
                 rv=rv, tier=tier)
@@ -1024,7 +1027,7 @@ def model_revise(asset_id: str, script: str | None = None, note: str = "", worke
                  remove_part: str | None = None,
                  review: str | None = None, views: list[str | dict] | None = None,
                  render: str | None = None, tile: int | None = None, image: bool = True,
-                 display_px: int | None = None, closeup_part: str | None = None,
+                 display_px: int | None = None, closeup_part: str | None = None, glass: str | None = None,
                  tier: str | None = None) -> ImgOut:
     """New revision (same seed) from a full replacement script, or edits: [{find, replace, count?}]
     patching the stored script (each find must match exactly count times, default 1). Pass exactly
@@ -1033,7 +1036,7 @@ def model_revise(asset_id: str, script: str | None = None, note: str = "", worke
     with its script (appended last), or remove_part=<name>. A plain script model is part "main".
     tier: "simple" (default) or "hero" (bigger poly budget); omit to keep the asset's tier.
     Review image params: see model_preview."""
-    rv = _review(review, views, render, tile, image, display_px, closeup_part)
+    rv = _review(review, views, render, tile, image, display_px, closeup_part, glass)
     return _with_image(_wrap(m3d.model_revise, _project(project=project), asset_id, script, note,
                              worker=worker, edits=edits, part=part, add_part=add_part,
                              remove_part=remove_part, rv=rv, tier=tier))
@@ -1068,7 +1071,7 @@ def model_preview(asset_id: str, textured_engine: str = "eevee", size: int = 256
                   only_parts: list[str] | None = None,
                   review: str | None = None, views: list[str | dict] | None = None,
                   render: str | None = None, tile: int | None = None, image: bool = True,
-                  display_px: int | None = None, closeup_part: str | None = None) -> ImgOut:
+                  display_px: int | None = None, closeup_part: str | None = None, glass: str | None = None) -> ImgOut:
     """Re-render the preview sheet: turntable from 8 angles + top view in solid, wireframe and
     textured modes (+ animation strips if rigged). textured_engine: eevee (default), cycles
     (final quality; sent to a remote worker from workers.json if one is enabled), workbench.
@@ -1079,10 +1082,11 @@ def model_preview(asset_id: str, textured_engine: str = "eevee", size: int = 256
     textured, larger) | closeup (+closeup_part=<part>, isolated) | in_app (one render of
     display_px, default 128). views: names front back left right three_quarter top, or
     "az=45,el=30" / {"az":45,"el":30}. render: clay | textured | wire (comma-separated for rows).
-    tile: px per view. image=false returns no image (check text and saved preview remain). A custom
+    tile: px per view. glass: ghost (default) | hide | show, for transparent materials in clay/wire
+    views. image=false returns no image (check text and saved preview remain). A custom
     review is saved to previews/<id>.review.png here (stored preview kept), animation strips skipped.
     Results carry est_image_tokens = ceil(w*h/750)."""
-    rv = _review(review, views, render, tile, image, display_px, closeup_part)
+    rv = _review(review, views, render, tile, image, display_px, closeup_part, glass)
     return _with_image(_wrap(m3d.model_preview, _project(project=project), asset_id, textured_engine, size,
                              worker, only_parts=only_parts, rv=rv))
 
@@ -1120,7 +1124,7 @@ def texture_bake(asset_id: str, maps: list[str] | None = None, size: int = 512,
                  inputs: dict | None = None, samples: int = 32, worker: str = "auto", project: str | None = None,
                  review: str | None = None, views: list[str | dict] | None = None,
                  render: str | None = None, tile: int | None = None, image: bool = True,
-                 display_px: int | None = None, closeup_part: str | None = None,
+                 display_px: int | None = None, closeup_part: str | None = None, glass: str | None = None,
                  per_material: bool = False) -> ImgOut:
     """Bake base_color, normal, roughness and ao maps (optional: emission, kept in GLB/USDZ) with
     Cycles (GPU if available) and replace each object's materials with one baked material (AO
@@ -1130,7 +1134,7 @@ def texture_bake(asset_id: str, maps: list[str] | None = None, size: int = 512,
     color when tint). Objects without clean UVs get a new non-overlapping UV map. worker: auto (the
     Mac render worker when it is enabled and awake, else local) | local | <worker name>.
     Review image params: see model_preview."""
-    rv = _review(review, views, render, tile, image, display_px, closeup_part)
+    rv = _review(review, views, render, tile, image, display_px, closeup_part, glass)
     return _with_image(_wrap(m3d.texture_bake, _project(project=project), asset_id, maps, size, inputs, samples,
                              worker=worker, rv=rv, per_material=per_material))
 
@@ -1168,10 +1172,10 @@ def video_render(
 def lod_generate(asset_id: str, levels: list[float] | None = None, project: str | None = None,
                  review: str | None = None, views: list[str | dict] | None = None,
                  render: str | None = None, tile: int | None = None, image: bool = True,
-                 display_px: int | None = None, closeup_part: str | None = None) -> ImgOut:
+                 display_px: int | None = None, closeup_part: str | None = None, glass: str | None = None) -> ImgOut:
     """Decimated LODs (ratios, default [0.5, 0.25]) exported as lod_N.glb next to the model,
     with triangle counts. Review image params: see model_preview."""
-    rv = _review(review, views, render, tile, image, display_px, closeup_part)
+    rv = _review(review, views, render, tile, image, display_px, closeup_part, glass)
     return _with_image(_wrap(m3d.lod_generate, _project(project=project), asset_id, levels, rv=rv))
 
 
@@ -1182,13 +1186,13 @@ def rig_basic(asset_id: str, type: str, animations: list[str] | None = None,
               hinge_side: str = "back", project: str | None = None,
               review: str | None = None, views: list[str | dict] | None = None,
               render: str | None = None, tile: int | None = None, image: bool = True,
-              display_px: int | None = None, closeup_part: str | None = None) -> ImgOut:
+              display_px: int | None = None, closeup_part: str | None = None, glass: str | None = None) -> ImgOut:
     """Add a simple armature and keyframed actions (exported in the glTF).
     type: hinge (a part named lid/door, or `part`, rotates on its back edge; open/close) |
     spin (spin, idle) | biped (auto-weighted simple skeleton; idle, walk) | static (idle).
     animations overrides the default list. Review image params: see model_preview (the default
     sheet shows the animation strips; custom reviews skip them)."""
-    rv = _review(review, views, render, tile, image, display_px, closeup_part)
+    rv = _review(review, views, render, tile, image, display_px, closeup_part, glass)
     return _with_image(_wrap(m3d.rig_basic, _project(project=project), asset_id, type, animations, part,
                              open_degrees, hinge_side, rv=rv))
 
