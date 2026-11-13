@@ -21,6 +21,7 @@ from .image import convert
 from .library.library import Library
 from .library import use as libuse
 from .model3d import ops as m3d
+from . import refcompare
 from .model3d import video as m3dvideo
 from .model3d import blender as m3d_blender
 from .export import exporter as kexport
@@ -853,6 +854,17 @@ def model_preview(asset_id: str, textured_engine: str = "eevee", size: int = 256
     rv = _review(review, views, render, tile, image, display_px, closeup_part)
     return _with_image(_wrap(m3d.model_preview, _project(project=project), asset_id, textured_engine, size,
                              worker, only_parts=only_parts, rv=rv))
+
+
+@mcp.tool()
+def reference_compare(reference: str, asset_id: str, tile: int = 192, image: bool = True,
+                      worker: str = "auto", project: str | None = None) -> list:
+    """Reference image (image asset id, or file path) beside the closest render of an asset, saved
+    to previews/<id>.refcompare.png. Models: the clay view (front, right, back, left, three_quarter,
+    three_quarter_left, top) with the best silhouette IoU (bbox-normalised masks); 2D: the asset
+    image. Returns silhouette_iou and view. tile: px per side (48..512); image=false skips the image."""
+    return _with_image(_wrap(refcompare.reference_compare, _project(project=project), reference,
+                             asset_id, tile, image, worker))
 
 
 @mcp.tool()

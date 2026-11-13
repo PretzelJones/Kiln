@@ -19,7 +19,7 @@ when asked or clearly the right form; nothing is generated that nobody requested
 assets in one message and avoid asking for re-renders or extra previews.""",
     "tools": """Kiln tools by area: sprites and tiles (sprite_create, sprite_revise, sprite_from_image, tileset_create, \
 background_create, palette_check, compare); sound (sfx_create, sfx_revise, sfx_variations, sfx_analyze, music_compose, \
-music_render, sample_import, sample_process); 3D (model_create, model_revise, model_preview, model_check, texture_bake, \
+music_render, sample_import, sample_process); 3D (model_create, model_revise, model_preview, model_check, reference_compare, texture_bake, \
 lod_generate, rig_basic, video_render); records (animation_register, video_register); free assets (library_find, \
 library_use and related); delivery (export, export_profiles, asset_pull); management (asset_list, asset_info, \
 asset_revert, asset_delete, project_status, credits_export); styles (style_list, style_create; create tools take an \
