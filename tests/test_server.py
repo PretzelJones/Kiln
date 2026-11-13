@@ -166,7 +166,7 @@ def test_http_transport_auth_and_health(tmp_path):
 
 def test_kiln_help_topics_are_short_and_known():
     from kiln import help as h
-    for t in ("overview", "requests", "tools", "limits"):
+    for t in ("overview", "requests", "tiers", "tools", "limits"):
         assert 20 < len(h.get(t).split()) < 200, t
     assert "Unknown topic" in h.get("nope") and h.get("") == h.get("overview")
 

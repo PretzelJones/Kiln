@@ -218,7 +218,7 @@ def test_android_export(proj):
 
 def test_server_instructions_carry_the_rules():
     from kiln.server import KILN_INSTRUCTIONS
-    for phrase in ("library_find", "asset_pull", "shasum", "Never delete", "ios_native", "android", "Keep token use low", "model opus", "model_check"):
+    for phrase in ("library_find", "asset_pull", "shasum", "Never delete", "ios_native", "android", "STOP", "kiln_help"):
         assert phrase in KILN_INSTRUCTIONS
 
 

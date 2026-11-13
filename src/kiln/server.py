@@ -39,33 +39,20 @@ from .util import KilnError, validate_name
 log = logging.getLogger("kiln")  # logging goes to stderr; stdout is the MCP wire
 
 KILN_INSTRUCTIONS = """Kiln is the game-asset pipeline: art, sound effects, music and 3D models, with revision \
-history, a CC0 library, and exports for game engines and apps. Call project_status first.
+history, a CC0 library, and exports for game engines and apps. Call project_status first. Workflow rules \
+(review loops, tiers, reports) are in the project CLAUDE.md; kiln_help(topic) is the short requester guide.
 
-MAKING ASSETS
-- Check the library first (library_find). If a CC0 asset fits, library_use it (import). If not, generate an \
-original: sprite_create, tileset_create, background_create, sfx_create, music_compose then music_render, \
-model_create.
-- Make only what was asked for. Never turn a picture into a sprite on your own; wallpapers and photos stay \
-full-size images. When a sprite is wanted and a reference picture exists (the app's own art, a Gemini image, a file \
-in library/inbox/), sprite_from_image converts it (background removed, palette-snapped, outlined); recommend it \
-when it fits, then review the result like any sprite. kiln_help(topic) gives a short briefing on how to work with Kiln.
-- Review before showing the user. Images: view the preview PNG and (pixel styles) run palette_check; fix silhouette, \
-readability at 1x, palette and top-left lighting. Sounds: you can't hear, so read sfx_analyze (clipping, clicks, \
-length, muddy low end, loudness) and fix what the numbers show. 3D: view the preview sheet and model_check. \
-Revise at most 3 times, then report.
-- Save every animation you make as its own asset (animation_register), and every video you render \
-with video_register, linked to the models, animations, sounds and images it shows, so the library \
-page can show each of them in action.
-- Projects: project_list shows them; every tool takes an optional `project` (omitted = the default project). \
-project_init creates one; project_set_style sets its default style. Styles are shared by all projects.
-- Styles: style_list shows shared styles (guide + review criteria). Create tools take an optional `style`; \
-otherwise the project default applies. If none resolves, ask which style to use; never guess.
-- Only the user judges how sounds actually sound and gives final art-style approval. Decide everything else \
-yourself. New assets stay needs_review until the user approves them.
-- Keep token use low. Use your default model for all work, including 3D. Delegate to an Opus subagent \
-(Agent tool, model opus) only when the user asks for it, or for a hard 3D or rigging job after two failed \
-revisions, and tell the user first because it costs much more. Tool replies are brief on purpose; call \
-model_check or render_times only when you need the detail.
+CALLING TOOLS
+- Library first: library_find, then library_use. Otherwise create an original (sprite_create, tileset_create, \
+background_create, sfx_create, music_compose then music_render, model_create).
+- Make only what was asked. Never turn a picture into a sprite on your own; wallpapers and photos stay \
+full-size images (sprite_from_image only when a sprite is wanted).
+- Every tool takes an optional `project` (omitted = default project). Create tools take an optional `style`; \
+otherwise the project default applies; if none resolves, ask, never guess.
+- Revise tools enforce tier caps and token budgets. {"status":"STOP"} means stop and ask the requester \
+(override=true only if they say so). Pass `tokens` to log spend.
+- Save animations (animation_register) and videos (video_register), linked to what they show.
+- Only the user judges how sounds sound and gives final style approval. Assets stay needs_review until approved.
 
 PUTTING ASSETS IN THE USER'S PROJECT
 - Pick the export profile from the project: ios_native (Xcode/Swift), android (Gradle app), godot (project.godot), \
@@ -430,7 +417,7 @@ def sprite_create(
         ink_filter(id) -> <defs> paper/ink texture, use filter="url(#ink)" on a <g>.
         Define render(i) -> RGBA Image, or set result = Image | [Image].
     width/height are required for svg/pillow and checked for grid. Collisions are rejected unless
-    overwrite=true (history is kept). After creating, view the preview PNG; run palette_check (pixel styles only).
+    overwrite=true (history is kept). Review per the project CLAUDE.md.
     style: optional style name from style_list; default is the project's style.
     """
     return _wrap(img.sprite_create, _project(style, project), asset_id=asset_id, format=format, source=source,
@@ -464,8 +451,7 @@ def sprite_from_image(
     draws the style's 1px outline. image: an image asset id, or a file inside the project folder
     (for example library/inbox/snowman.png). background: auto | off | #rrggbb (the backdrop color
     to flood out from the edges; tolerance is the per-channel color distance). align: bottom |
-    center. The result is an ordinary grid sprite, so sprite_revise can fix single pixels. Then
-    run the usual review loop: view the preview and palette_check.
+    center. The result is an ordinary grid sprite, so sprite_revise can fix single pixels.
     style: optional style name from style_list; default is the project's style."""
     return _with_image(_wrap(convert.sprite_from_image, _project(style, project), asset_id=asset_id, image=image,
                              width=width, height=height, background=background, tolerance=tolerance,
