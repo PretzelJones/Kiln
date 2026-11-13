@@ -503,3 +503,59 @@ k.flat(s)
     assert "ball" not in w.split("floating")[1].split("|")[0]
     r2 = ops.model_check(proj, "chk11", ignore=["hover"])
     assert "floating" not in " ".join(r2["warnings"])
+
+
+# ---- item 8: shape helpers ----------------------------------------------------------------------------
+
+def test_shape_helper_param_validation(monkeypatch):
+    k3 = _load_kiln3d_stubbed(monkeypatch)
+    cases = [
+        (k3.extrude_outline, ("x", [(0, 0), (1, 0)]), "at least 3"),
+        (k3.extrude_outline, ("x", [(0, 0), (1, 0), (1, 1, 2)]), "outline items"),
+        (k3.extrude_outline, ("x", [(0, 0), (1, 0), (1, 1)], 0), "depth"),
+        (k3.lathe, ("x", [(1, 0)]), "at least 2"),
+        (k3.lathe, ("x", [(1, 0), (-1, 1)]), "radii"),
+        (k3.pipe_along_curve, ("x", [(0, 0, 0)]), "at least 2"),
+        (k3.pipe_along_curve, ("x", [(0, 0, 0), (1, 0, 0)], 0), "radius"),
+        (k3.scallop_edge, ("x", 1, 0.1, 0), "count"),
+        (k3.scallop_edge, ("x", 1, 0.1, 3, 0.2), "depth"),
+        (k3.panel_with_cutouts, ("x", (1, 0.1, 1), [(0.9, 0.5, 0.4, 0.2)]), "inside"),
+        (k3.panel_with_cutouts, ("x", (1, 0.1, 1), [(0, 0.5)]), "cutout is"),
+        (k3.array_along_path, ("x", object(), [(0, 0), (1, 0)]), "exactly one"),
+        (k3.layered_stack, ("x", []), "at least 1"),
+        (k3.layered_stack, ("x", [{"size": 1}]), "height"),
+        (k3.layered_stack, ("x", [{"size": 1, "height": 1}], "cube"), "shape"),
+    ]
+    for fn, args, msg in cases:
+        with pytest.raises(ValueError, match=msg):
+            fn(*args)
+    pts = k3._outline_points([(0, 0), (1, 0), (1, 1, 0, 1)], 4)
+    assert len(pts) == 2 + 4 and pts[-1] == (0.0, 1.0)
+
+
+SHAPES = '''
+wood = k.mat("wood", "#ab5236")
+cream = k.mat("cream", "#f5f5f5")
+k.extrude_outline("heart", [(0, 0), (0.4, 0.3, 0.4, 0.6), (0, 0.4, 0, 0.3), (-0.4, 0.6, -0.4, 0.3)],
+                  depth=0.1, bevel=0.01, material=wood)
+k.lathe("vase", [(0.2, 0), (0.3, 0.2), (0.12, 0.5), (0.18, 0.6)], location=(1.5, 0, 0), material=cream)
+k.pipe_along_curve("rope", [(3, 0, 0.1), (3.5, 0, 0.4), (4, 0, 0.1)], radius=0.04, material=wood)
+k.scallop_edge("trim", length=1.0, height=0.2, count=5, depth=0.06, thickness=0.03,
+               location=(0, 2, 0), material=cream)
+k.panel_with_cutouts("wall", (1.5, 0.1, 1.2), [(-0.4, 0.6, 0.3, 0.4), (0.4, 0.6, 0.15)],
+                     location=(2.5, 2, 0), material=wood)
+post = k.cylinder("post", 0.03, 0.3, location=(0, 4, 0), material=wood)
+k.array_along_path("fence", post, [(0, 4), (2, 4)], count=5)
+k.layered_stack("cake", [{"size": 0.4, "height": 0.2, "material": cream},
+                         {"size": 0.28, "height": 0.15, "material": wood}], location=(4, 4, 0))
+'''
+
+
+@needs_blender
+def test_shape_helpers_build_and_pass_check(proj):
+    r = ops.model_create(proj, asset_id="shapes", script=SHAPES, category="prop", seed=1)
+    assert r["check"]["ok"], r["check"]
+    objs = {o["name"] for o in ops.model_check(proj, "shapes", ignore=["heart", "vase", "rope", "trim",
+            "wall", "fence_0", "fence_1", "fence_2", "fence_3", "fence_4", "cake"])["objects"]}
+    for n in ("heart", "vase", "rope", "trim", "wall", "fence_4", "cake"):
+        assert n in objs

@@ -439,3 +439,298 @@ def part(name: str):
     begin_part(name)
     yield
     end_part()
+
+
+# ---- shape helpers (style neutral: explicit params; segments/bevel/shading default from style) ----
+
+def _m(material):
+    """Material object, or a palette/material name."""
+    return mat(material) if isinstance(material, str) else material
+
+
+def _need(cond: bool, msg: str):
+    if not cond:
+        raise ValueError(msg)
+
+
+def _pts2(pts, what: str = "outline") -> list[tuple[float, float]]:
+    _need(len(pts) >= 3, f"{what} needs at least 3 points")
+    return [(float(p[0]), float(p[1])) for p in pts]
+
+
+def _outline_points(outline, curve_segments: int) -> list[tuple[float, float]]:
+    """(x, y) = corner; (cx, cy, x, y) = quadratic curve to (x, y) with control (cx, cy)."""
+    _need(len(outline) >= 3, "outline needs at least 3 points")
+    pts: list[tuple[float, float]] = []
+    for p in outline:
+        _need(len(p) in (2, 4), "outline items are (x, y) or (cx, cy, x, y)")
+        if len(p) == 2 or not pts:
+            pts.append((float(p[-2]), float(p[-1])))
+            continue
+        (x0, y0), (cx, cy), (x1, y1) = pts[-1], p[:2], p[2:]
+        for i in range(1, curve_segments + 1):
+            t = i / curve_segments
+            pts.append(((1 - t) ** 2 * x0 + 2 * (1 - t) * t * cx + t * t * x1,
+                        (1 - t) ** 2 * y0 + 2 * (1 - t) * t * cy + t * t * y1))
+    return pts
+
+
+def extrude_outline(name: str, outline, depth: float = 0.1, bevel: float = 0.0,
+                    bevel_segments: int | None = None, curve_segments: int | None = None,
+                    plane: str = "XY", location=(0, 0, 0), material=None, on_ground: bool = True):
+    """2D outline extruded `depth`. outline items: (x, y) corner or (cx, cy, x, y) quadratic curve
+    to (x, y). plane XY: extruded up Z (bottom at z=0 if on_ground); plane XZ: a wall-style plate
+    facing -Y, thickness centered on y=0, outline y = height (bottom at z=0 if on_ground)."""
+    _need(depth > 0, "depth must be > 0")
+    _need(plane in ("XY", "XZ"), "plane is 'XY' or 'XZ'")
+    cs = curve_segments or max(2, style_segments("cylinder") // 3)
+    pts = _outline_points(outline, cs)
+    if sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(pts, pts[1:] + pts[:1])) < 0:
+        pts.reverse()  # counter-clockwise
+    n = len(pts)
+    bm = bmesh.new()
+    _uv(bm)
+    lo = [bm.verts.new((x, y, 0.0)) for x, y in pts]
+    hi = [bm.verts.new((x, y, depth)) for x, y in pts]
+    bm.faces.new(lo[::-1])
+    bm.faces.new(hi)
+    for i in range(n):
+        j = (i + 1) % n
+        bm.faces.new((lo[i], lo[j], hi[j], hi[i]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    if plane == "XZ":  # outline (x, y) -> (x, z); depth along +y, then centered; front = -Y
+        ymin = min(p[1] for p in pts)
+        m = Matrix.Rotation(math.pi / 2, 4, "X") @ Matrix.Translation((0, 0, -depth / 2))
+        bmesh.ops.transform(bm, matrix=m, verts=bm.verts)
+        bmesh.ops.translate(bm, verts=bm.verts, vec=(0, 0, -ymin if on_ground else 0))
+    ob = _object(name, bm, _m(material), location)
+    box_uv(ob, max(1e-6, max(max(abs(p[0]), abs(p[1])) for p in pts) * 2))
+    if bevel > 0:
+        add_bevel(ob, bevel, bevel_segments)
+    return _auto_shade(ob, False)
+
+
+def lathe(name: str, profile, segments: int | None = None, location=(0, 0, 0), material=None,
+          on_ground: bool = True, closed: bool = True):
+    """Revolve a profile [(radius, z), ...] about Z. closed: radius>0 end points get flat caps.
+    Radius 0 points are poles. segments default style 3d.segments.cylinder."""
+    _need(len(profile) >= 2, "profile needs at least 2 points")
+    _need(all(p[0] >= 0 for p in profile), "profile radii must be >= 0")
+    seg = segments or style_segments("cylinder")
+    _need(seg >= 3, "segments must be >= 3")
+    prof = [(float(r), float(z)) for r, z in profile]
+    if on_ground:
+        z0 = min(z for _, z in prof)
+        prof = [(r, z - z0) for r, z in prof]
+    if closed:  # add axis points so open ends are capped
+        if prof[0][0] > 0:
+            prof.insert(0, (0.0, prof[0][1]))
+        if prof[-1][0] > 0:
+            prof.append((0.0, prof[-1][1]))
+    bm = bmesh.new()
+    uv = _uv(bm)
+    rows = []
+    for r, z in prof:
+        if r == 0:
+            rows.append([bm.verts.new((0, 0, z))] * seg)
+        else:
+            rows.append([bm.verts.new((r * math.cos(2 * math.pi * i / seg),
+                                       r * math.sin(2 * math.pi * i / seg), z)) for i in range(seg)])
+    h = max(1, len(prof) - 1)
+    for k_ in range(len(prof) - 1):
+        for i in range(seg):
+            j = (i + 1) % seg
+            vs = [rows[k_][i], rows[k_][j], rows[k_ + 1][j], rows[k_ + 1][i]]
+            vs = list(dict.fromkeys(vs))
+            if len(vs) < 3:
+                continue
+            f = bm.faces.new(vs)
+            for loop in f.loops:
+                loop[uv].uv = (i / seg, k_ / h)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return _auto_shade(_round(_object(name, bm, _m(material), location), "cylinder", seg), True)
+
+
+def _catmull(pts, sub: int):
+    if sub <= 1 or len(pts) < 3:
+        return list(pts)
+    P = [pts[0]] + list(pts) + [pts[-1]]
+    out = []
+    for i in range(1, len(P) - 2):
+        p0, p1, p2, p3 = P[i - 1], P[i], P[i + 1], P[i + 2]
+        for s in range(sub):
+            t = s / sub
+            out.append(tuple(0.5 * (2 * p1[c] + (-p0[c] + p2[c]) * t
+                                    + (2 * p0[c] - 5 * p1[c] + 4 * p2[c] - p3[c]) * t * t
+                                    + (-p0[c] + 3 * p1[c] - 3 * p2[c] + p3[c]) * t ** 3)
+                             for c in range(3)))
+    out.append(tuple(pts[-1]))
+    return out
+
+
+def pipe_along_curve(name: str, points, radius: float = 0.05, segments: int | None = None,
+                     subdiv: int = 4, closed: bool = False, location=(0, 0, 0), material=None):
+    """Round tube of `radius` swept along 3D `points` (smoothed through them with `subdiv` steps per
+    span; subdiv=1 keeps straight segments). closed joins the ends into a loop; otherwise capped.
+    Points are in object space (relative to location)."""
+    _need(len(points) >= 2, "points needs at least 2 points")
+    _need(radius > 0, "radius must be > 0")
+    _need(subdiv >= 1, "subdiv must be >= 1")
+    seg = segments or style_segments("cylinder")
+    _need(seg >= 3, "segments must be >= 3")
+    P = [Vector(tuple(map(float, p))) for p in points]
+    if closed:
+        _need(len(P) >= 3, "closed pipe needs at least 3 points")
+        ext = [P[-1]] + P + [P[0], P[1]]
+        P = [Vector(c) for c in _catmull([tuple(v) for v in ext], subdiv)]
+        P = P[subdiv:subdiv + len(points) * subdiv]
+    else:
+        P = [Vector(c) for c in _catmull([tuple(v) for v in P], subdiv)]
+    n = len(P)
+    tans = []
+    for i in range(n):
+        a, b = P[(i - 1) % n if closed else max(i - 1, 0)], P[(i + 1) % n if closed else min(i + 1, n - 1)]
+        tans.append((b - a).normalized())
+    ref = Vector((0, 0, 1)) if abs(tans[0].z) < 0.9 else Vector((1, 0, 0))
+    nrm = tans[0].cross(ref).normalized()
+    bm = bmesh.new()
+    _uv(bm)
+    rings = []
+    for i in range(n):
+        if i:  # parallel transport: keep the frame from twisting
+            nrm = (nrm - tans[i] * nrm.dot(tans[i])).normalized()
+        bin_ = tans[i].cross(nrm)
+        rings.append([bm.verts.new(P[i] + radius * (math.cos(2 * math.pi * s / seg) * nrm
+                                                    + math.sin(2 * math.pi * s / seg) * bin_))
+                      for s in range(seg)])
+    for i in range(n if closed else n - 1):
+        a, b = rings[i], rings[(i + 1) % n]
+        for s in range(seg):
+            t = (s + 1) % seg
+            bm.faces.new((a[s], a[t], b[t], b[s]))
+    if not closed:
+        bm.faces.new(rings[0][::-1])
+        bm.faces.new(rings[-1])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return _auto_shade(_round(_object(name, bm, _m(material), location), "cylinder", seg), True)
+
+
+def scallop_edge(name: str, length: float = 1.0, height: float = 0.15, count: int = 6,
+                 depth: float = 0.05, thickness: float = 0.03, curve_segments: int | None = None,
+                 location=(0, 0, 0), material=None, bevel: float = 0.0):
+    """Trim strip (frosting edge, bunting): flat top, bottom edge made of `count` round scallops
+    that hang `depth` below a straight band of `height - depth`. Plate in the XZ plane, front -Y,
+    centered on x, bottom at z=0."""
+    _need(count >= 1, "count must be >= 1")
+    _need(length > 0 and thickness > 0, "length and thickness must be > 0")
+    _need(0 < depth <= height, "depth must be in (0, height]")
+    w = length / count
+    cs = curve_segments or max(2, style_segments("cylinder") // 3)
+    pts = [(-length / 2, height), (-length / 2, depth)]
+    for i in range(count):
+        x0 = -length / 2 + i * w
+        pts.append((x0 + w / 2, -depth, x0 + w, depth))  # control below -> arc bottoms out at z=0
+    pts.append((length / 2, height))
+    return extrude_outline(name, pts, thickness, bevel=bevel, curve_segments=cs, plane="XZ",
+                           location=location, material=material)
+
+
+def panel_with_cutouts(name: str, size=(1.0, 0.05, 1.0), cutouts=(), location=(0, 0, 0),
+                       material=None, bevel: float = 0.0, on_ground: bool = True):
+    """Wall panel (x width, y thickness, z height), front -Y, with holes. cutouts: (x, z, w, h)
+    rectangle or (x, z, r) circle, centers relative to the panel center (x) and bottom (z)."""
+    sx, sy, sz = size
+    _need(min(size) > 0, "size must be positive")
+    for c in cutouts:
+        _need(len(c) in (3, 4), "cutout is (x, z, w, h) or (x, z, r)")
+        _need(all(v > 0 for v in c[2:]), "cutout size must be > 0")
+        r = (c[2] / 2, c[3] / 2) if len(c) == 4 else (c[2], c[2])
+        _need(abs(c[0]) + r[0] < sx / 2 and 0 < c[1] - r[1] and c[1] + r[1] < sz,
+              f"cutout {tuple(c)} must lie inside the panel")
+    ob = box(name, size, location, material=material, on_ground=on_ground)
+    z0 = sz / 2 if on_ground else 0.0
+    for i, c in enumerate(cutouts):
+        cz = c[1] - sz / 2 + z0
+        if len(c) == 4:
+            cut = box(f"{name}_cut{i}", (c[2], sy * 3, c[3]), (c[0], 0, cz), on_ground=False)
+        else:
+            cut = cylinder(f"{name}_cut{i}", c[2], sy * 3, location=(c[0], 0, cz), axis="Y",
+                           on_ground=False)
+        bo = ob.modifiers.new("Cut", "BOOLEAN")
+        bo.operation, bo.solver, bo.object = "DIFFERENCE", "EXACT", cut
+        _apply_modifier(ob, bo)
+        bpy.data.objects.remove(cut, do_unlink=True)
+    box_uv(ob, max(sx, sz))
+    if bevel > 0:
+        add_bevel(ob, bevel)
+    return _auto_shade(ob, False)
+
+
+def array_along_path(name: str, source, points, count: int | None = None,
+                     spacing: float | None = None, align: bool = True, join_result: bool = False,
+                     keep_source: bool = False):
+    """Copies of `source` (an object, centered on its origin; +X = forward) placed along a polyline
+    `points` (world space, 3D or 2D), evenly `count` times or every `spacing` m. align turns each
+    copy about Z to follow the path. Returns the list (or one joined object `name`)."""
+    _need(len(points) >= 2, "points needs at least 2 points")
+    _need((count is None) != (spacing is None), "give exactly one of count, spacing")
+    P = [Vector((*map(float, p[:2]), float(p[2]) if len(p) > 2 else 0.0)) for p in points]
+    segs = [(b - a).length for a, b in zip(P, P[1:])]
+    total = sum(segs)
+    _need(total > 0, "path has zero length")
+    if count is None:
+        _need(spacing > 0, "spacing must be > 0")
+        count = int(total / spacing + 1e-9) + 1
+    _need(count >= 1, "count must be >= 1")
+    ds = [0.0] if count == 1 else [total * i / (count - 1) for i in range(count)]
+    out = []
+    for i, d in enumerate(ds):
+        k_, acc = 0, 0.0
+        while k_ < len(segs) - 1 and acc + segs[k_] < d - 1e-9:
+            acc += segs[k_]
+            k_ += 1
+        t = 0.0 if segs[k_] == 0 else min(1.0, (d - acc) / segs[k_])
+        pos = P[k_].lerp(P[k_ + 1], t)
+        c = source.copy()
+        c.data = source.data.copy()
+        c.name = f"{name}_{i}"
+        c.data.name = c.name
+        for col in source.users_collection:
+            col.objects.link(c)
+        if align:
+            dv = P[k_ + 1] - P[k_]
+            c.data.transform(Matrix.Rotation(math.atan2(dv.y, dv.x), 4, "Z"))
+        c.location = pos + Vector((0, 0, source.location.z))
+        out.append(c)
+    if not keep_source:
+        bpy.data.objects.remove(source, do_unlink=True)
+    return join(out, name) if join_result else out
+
+
+def layered_stack(name: str, layers, shape: str = "round", segments: int | None = None,
+                  location=(0, 0, 0), bevel: float = 0.0, join_result: bool = True):
+    """Tiers stacked on Z (cake, tower, totem). layers: [{"size": r (round) or (x, y) (box),
+    "height": h, "material": m, "inset": gap below, optional}, ...] bottom first. Returns one object
+    `name` (multi-material) or, with join_result=False, the list of layer objects."""
+    _need(shape in ("round", "box"), "shape is 'round' or 'box'")
+    _need(len(layers) >= 1, "layers needs at least 1 layer")
+    for L in layers:
+        _need("size" in L and L.get("height", 0) > 0, "each layer needs size and height > 0")
+    objs, z = [], 0.0
+    for i, L in enumerate(layers):
+        z += float(L.get("inset", 0.0))
+        sz, h, m = L["size"], float(L["height"]), L.get("material")
+        loc = (location[0], location[1], location[2] + z)
+        if shape == "round":
+            o = cylinder(f"{name}_{i}", float(sz), h, segments, loc, material=_m(m))
+        else:
+            o = box(f"{name}_{i}", (sz[0], sz[1], h), loc, bevel=bevel, material=_m(m))
+        objs.append(o)
+        z += h
+    if not join_result:
+        return objs
+    ob = join(objs, name)
+    for key in ("kiln_round", "kiln_seg"):
+        if key in ob:
+            del ob[key]
+    return ob

@@ -782,6 +782,14 @@ def model_create(
       k.wedge(name, (x, y, z), location, material); k.add_bevel(obj, width, segments)
       k.box_uv(obj, size); k.parent(child, parent); k.join([objs], name)
       k.origin_bottom(obj); k.origin_at(obj, point); k.image_material(name, png_path)
+    Shapes (material = object or palette name; segments/bevel/shading from style):
+      k.extrude_outline(n, [(0,0),(1,0),(1,.5,0,1)], depth=.1, bevel=.01)  # (cx,cy,x,y) = curve; plane="XZ" = plate
+      k.lathe(n, [(.3,0),(.4,.2),(.1,.5)], segments)                       # profile (radius, z) revolved
+      k.pipe_along_curve(n, [(0,0,0),(1,0,.5),(2,0,0)], radius=.03)        # tube; subdiv, closed
+      k.scallop_edge(n, length=1, height=.15, count=6, depth=.05)          # wavy-bottom trim strip
+      k.panel_with_cutouts(n, (2,.1,1.5), [(0,.7,.4,.5),(.6,.7,.15)])      # (x,z,w,h) rect or (x,z,r) hole
+      k.array_along_path(n, obj, [(0,0),(3,0)], count=5)                   # copies on a polyline; spacing=
+      k.layered_stack(n, [{"size":.5,"height":.2,"material":"cake"},{"size":.35,"height":.15}])
     Build with applied transforms, put the origin at the bottom-center of one root object, face
     the front toward -Y, and name moving parts ('lid', 'door') for rig_basic.
     category picks the style.json poly budget: prop_small | prop | character | vehicle |
