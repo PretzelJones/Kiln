@@ -13,6 +13,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from . import help as kiln_help_text
 from . import media
+from . import prompts
 from . import rig2d
 from . import review as review_mod
 from . import style_lib
@@ -898,6 +899,15 @@ def art_import(asset_id: str, file_path: str, type: str = "sprite", remove_bg: b
     return _wrap(media.art_import, _project(style, project), asset_id, file_path, type, remove_bg,
                  bg_color, tolerance, trim, padding, defringe, outline, profiles, size, tags, description,
                  source, license, overwrite)
+
+
+@mcp.tool()
+def image_prompts(request: str, subjects: list, style: str | None = None, project: str | None = None) -> dict:
+    """Write one batch of image-generator prompts from the style guide (no model calls). subjects:
+    names, or {name, id?, character?}; "character: Name" also works. Characters get a sheet prompt
+    first. Single subject per prompt, plain solid background. Each prompt is stored on its asset
+    (placeholder asset, status 'prompted', if new). Returns the prompts as text."""
+    return _wrap(prompts.image_prompts, _project(style, project), request, subjects)
 
 
 @mcp.tool()

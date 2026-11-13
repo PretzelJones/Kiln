@@ -70,13 +70,15 @@ PART_RE = re.compile(r"^[a-z0-9][a-z0-9_]*\.[a-z0-9]+$")
 _lock = threading.RLock()  # MCP SDK v2 runs sync tools on worker threads.
 
 
-STATUSES = ("needs_review", "approved", "rejected")
+STATUSES = ("needs_review", "approved", "rejected", "prompted")
 
 
 def status_of(e: "AssetEntry | dict") -> str:
     """needs_review (default) | approved | rejected (needs_review after a 'redo' verdict on the
     current revision). Derived from needs_review and the review history."""
     d = e if isinstance(e, dict) else e.to_dict()
+    if d.get("prompts") and not d.get("current_revision"):
+        return "prompted"  # placeholder from image_prompts, no image yet
     if not d.get("needs_review", True):
         return "approved"
     cur = [r for r in d.get("reviews", []) if r.get("revision") == d.get("current_revision")
@@ -186,6 +188,7 @@ class AssetEntry:
     parts: list[str] = field(default_factory=list)
     reviews: list[dict[str, Any]] = field(default_factory=list)
     links: dict[str, list[str]] = field(default_factory=dict)  # videos: role -> asset ids used
+    prompts: list[dict[str, Any]] = field(default_factory=list)  # image_prompts: [{kind, text, ...}]
     created: str = ""
     updated: str = ""
 
