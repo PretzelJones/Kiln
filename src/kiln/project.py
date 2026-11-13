@@ -662,6 +662,40 @@ class Project:
             manifest["assets"][asset_id] = entry.to_dict()
             self.save_manifest(manifest)
 
+    # ---- token log -----------------------------------------------------------
+    def log_tokens(self, asset_id: str, tokens: int, role: str = "", note: str = "") -> dict[str, Any]:
+        """Record caller-reported token spend for an asset (Kiln can't measure it itself).
+        Appends to history/<id>/tokens.json and adds to the current revision's `tokens`."""
+        if isinstance(tokens, bool) or not isinstance(tokens, int) or tokens < 0:
+            raise KilnError("tokens must be a non-negative integer.")
+        with _lock:
+            entry = self.get(asset_id)
+            rev = entry.current_revision
+            path = self.history_dir(asset_id) / "tokens.json"
+            log = self._read_token_log(path)
+            log.append({"tokens": tokens, "role": role, "note": note,
+                        "revision": rev, "at": now_iso()})
+            path.parent.mkdir(parents=True, exist_ok=True)
+            write_json(path, log)
+            cur = next((r.get("tokens", 0) for r in entry.revisions if r["revision"] == rev), 0)
+            self.mark_revision(asset_id, rev, tokens=cur + tokens)
+        return {"asset_id": asset_id, "logged": tokens, "tokens_total": sum(x["tokens"] for x in log)}
+
+    @staticmethod
+    def _read_token_log(path: Path) -> list[dict[str, Any]]:
+        if not path.is_file():
+            return []
+        try:
+            data = read_json(path)
+        except (ValueError, OSError):
+            return []
+        return data if isinstance(data, list) else []
+
+    def asset_tokens_total(self, asset_id: str) -> int:
+        """Sum of tokens logged for the asset (0 if none)."""
+        log = self._read_token_log(self.history_dir(asset_id) / "tokens.json")
+        return sum(int(x.get("tokens", 0)) for x in log)
+
     # ---- review ------------------------------------------------------------
     def set_review(self, asset_id: str, verdict: str, note: str = "",
                    revision: int | None = None) -> AssetEntry:
@@ -792,3 +826,8 @@ def parse_filter(text: str):
                 or any(w in t for t in e.tags)
             )
     return lambda e: all(c(e) for c in checks)
+
+
+def asset_tokens_total(project: Project, asset_id: str) -> int:
+    """Total caller-reported tokens logged for an asset (used by limits)."""
+    return project.asset_tokens_total(asset_id)

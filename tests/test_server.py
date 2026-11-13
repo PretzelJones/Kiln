@@ -7,7 +7,7 @@ import anyio
 import pytest
 from mcp import Client
 
-from kiln.project import Project
+from kiln.project import Project, asset_tokens_total
 from kiln.server import mcp
 
 
@@ -47,6 +47,7 @@ def test_tools_registered():
         "model_revise", "model_preview", "model_check", "texture_bake", "lod_generate",
         "rig_basic", "render_times", "export", "asset_pull", "export_profiles",
         "style_list", "style_create", "project_list", "project_set_style", "reference_compare",
+        "tokens_log",
     }
 
 
@@ -281,3 +282,25 @@ def test_project_param_list_init_set_style(root, monkeypatch):
     assert bad.is_error and "pixel_db16" in bad.content[0].text
     assert Project(root.parent / "third")._default_style() == "pixel_db16"
     assert call("project_set_style", {"project": "nope", "style": "pixel_db16"}).is_error
+
+
+def test_tokens_on_create_result(root):
+    call("project_init", {"name": "demo", "default_palette": "pico8"})
+    r = call("sprite_create", {"asset_id": "a", "format": "grid", "source": GRID, "tokens": 40})
+    assert payload(r[0] if isinstance(r, list) else r)["tokens_total"] == 40
+
+
+def test_tokens_logged_and_totalled(root):
+    call("project_init", {"name": "demo"})
+    Project(root).commit_generation(asset_id="coin", type="sprite", spec={}, master=b"m",
+                                    master_ext=".png", preview=b"p", preview_ext=".png")
+    assert payload(call("asset_info", {"asset_id": "coin"}))["tokens_total"] == 0
+    r = payload(call("tokens_log", {"asset_id": "coin", "tokens": 500, "role": "build"}))
+    assert r["tokens_total"] == 500
+    r = payload(call("asset_info", {"asset_id": "coin", "tokens": 250, "role": "review"}))
+    assert r["tokens_total"] == 750
+    p = Project(root)
+    assert asset_tokens_total(p, "coin") == 750
+    assert p.get("coin").revisions[-1]["tokens"] == 750
+    assert call("tokens_log", {"asset_id": "coin", "tokens": -1}).is_error
+    assert call("tokens_log", {"asset_id": "nope", "tokens": 1}).is_error

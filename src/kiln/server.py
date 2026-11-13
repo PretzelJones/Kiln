@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import functools
+import inspect
 import logging
 from typing import Any
 
@@ -101,6 +103,41 @@ def _wrap(fn, *args, **kwargs):
         raise ToolError(str(exc)) from exc
 
 
+def _tracked(fn):
+    """Add optional `tokens`/`role` params (caller-reported spend, logged to the asset's history)
+    and put `tokens_total` in the result."""
+    sig = inspect.signature(fn)
+
+    @functools.wraps(fn)
+    def wrapper(*args, tokens: int | None = None, role: str = "", **kwargs):
+        res = fn(*args, **kwargs)
+        if isinstance(res, dict):
+            head = res
+        elif isinstance(res, list):
+            head = next((x for x in res if isinstance(x, dict)), None)
+        else:
+            head = None
+        aid = kwargs.get("asset_id") or (head or {}).get("asset_id")
+        if head is None or not isinstance(aid, str):
+            return res
+        p = _wrap(Project.named, kwargs.get("project"))
+        try:
+            if tokens is not None:
+                _wrap(p.log_tokens, aid, tokens, role)
+            head["tokens_total"] = p.asset_tokens_total(aid)
+        except ToolError:
+            raise
+        except Exception:
+            pass  # asset missing or unreadable log: leave the result as is
+        return res
+
+    params = [q for q in sig.parameters.values() if q.kind != q.VAR_KEYWORD]
+    params += [inspect.Parameter("tokens", inspect.Parameter.KEYWORD_ONLY, default=None, annotation=int | None),
+               inspect.Parameter("role", inspect.Parameter.KEYWORD_ONLY, default="", annotation=str)]
+    wrapper.__signature__ = sig.replace(parameters=params)
+    return wrapper
+
+
 @mcp.tool()
 def kiln_help(topic: str = "overview") -> str:
     """Short briefing on what Kiln does and how to work with it. topic: overview | requests | tools |
@@ -180,6 +217,15 @@ def asset_list(filter: str = "", project: str | None = None) -> dict:
 
 
 @mcp.tool()
+def tokens_log(asset_id: str, tokens: int, role: str = "", note: str = "", project: str | None = None) -> dict:
+    """Record token spend you (the caller) used on an asset; Kiln can't measure it. role: e.g.
+    "build", "review". Returns the asset's tokens_total. Create/revise/review tools also take
+    optional tokens/role."""
+    return _wrap(_project(project=project).log_tokens, asset_id, tokens, role, note)
+
+
+@mcp.tool()
+@_tracked
 def asset_info(asset_id: str, project: str | None = None) -> dict:
     """Full manifest entry for one asset, including every revision."""
     p = _project(project=project)
@@ -295,6 +341,7 @@ def style_create(name: str, guide: str, settings: str | dict, review: list[str],
 
 
 @mcp.tool()
+@_tracked
 def sprite_create(
     asset_id: str,
     format: str,
@@ -334,6 +381,7 @@ def sprite_create(
 
 
 @mcp.tool()
+@_tracked
 def sprite_from_image(
     asset_id: str,
     image: str,
@@ -369,6 +417,7 @@ def sprite_from_image(
 
 
 @mcp.tool()
+@_tracked
 def sprite_revise(asset_id: str, source: str | dict | list | None = None, note: str = "",
                   project: str | None = None, edits: list[dict] | None = None) -> dict:
     """Add a new revision of an image asset (sprite, ui, tileset or background) from a new source
@@ -381,6 +430,7 @@ def sprite_revise(asset_id: str, source: str | dict | list | None = None, note: 
 
 
 @mcp.tool()
+@_tracked
 def sprite_preview(asset_id: str, project: str | None = None, display_px: int | None = None,
                    image: bool = True) -> list:
     """Regenerate and return the preview: frames at 8x nearest-neighbour on light, dark and
@@ -393,6 +443,7 @@ def sprite_preview(asset_id: str, project: str | None = None, display_px: int | 
 
 
 @mcp.tool()
+@_tracked
 def palette_check(asset_id: str, project: str | None = None) -> dict:
     """Check an image asset against style.json: off-palette colors (with nearest palette color),
     stray semi-transparent pixels, outline gaps on the silhouette edge, and border clipping."""
@@ -407,6 +458,7 @@ def compare(asset_ids: list[str], project: str | None = None) -> list:
 
 
 @mcp.tool()
+@_tracked
 def tileset_create(
     asset_id: str,
     tile_size: int,
@@ -446,6 +498,7 @@ def spritesheet_export(
 
 
 @mcp.tool()
+@_tracked
 def background_create(
     asset_id: str,
     layers: str | list,
@@ -472,6 +525,7 @@ def background_create(
 # ---- audio: sfx ---------------------------------------------------------------------
 
 @mcp.tool()
+@_tracked
 def sfx_create(
     asset_id: str,
     recipe: str | dict | None = None,
@@ -512,12 +566,14 @@ def sfx_create(
 
 
 @mcp.tool()
+@_tracked
 def sfx_revise(asset_id: str, recipe: str | dict, note: str = "", project: str | None = None) -> dict:
     """New revision of an sfx from a full replacement recipe (same seed). note: what changed."""
     return _wrap(sfx.sfx_revise, _project(project=project), asset_id, recipe, note)
 
 
 @mcp.tool()
+@_tracked
 def sfx_variations(asset_id: str, count: int = 4, pitch_semitones: float = 1.0,
                    time_jitter: float = 0.08, project: str | None = None) -> dict:
     """Create `count` new assets <id>_v01.. with small random pitch (+-pitch_semitones) and timing
@@ -526,6 +582,7 @@ def sfx_variations(asset_id: str, count: int = 4, pitch_semitones: float = 1.0,
 
 
 @mcp.tool()
+@_tracked
 def sfx_analyze(asset_id: str, project: str | None = None) -> list:
     """Waveform + spectrogram PNG and numbers for an sfx: duration, peak, true peak, RMS, LUFS,
     spectral centroid/rolloff, low-end ratio, clipping, clicks, endpoint amplitude, DC offset,
@@ -565,6 +622,7 @@ def sample_import(
 
 
 @mcp.tool()
+@_tracked
 def sample_process(
     asset_id: str,
     chain: str | list,
@@ -596,6 +654,7 @@ def sample_process(
 # ---- music -------------------------------------------------------------------------------
 
 @mcp.tool()
+@_tracked
 def music_compose(
     asset_id: str,
     spec: str | dict,
@@ -631,6 +690,7 @@ def music_compose(
 
 
 @mcp.tool()
+@_tracked
 def music_render(asset_id: str, project: str | None = None) -> list:
     """Render the current MIDI with FluidSynth (MuseScore_General soundfont) to a seamless loop:
     exports/music/<id>.wav (16-bit) and .ogg, exactly loop-length; an intro file too if the loop
@@ -751,6 +811,7 @@ def video_register(asset_id: str, file_path: str, links: dict | None = None, pos
 # ---- 3D (Blender, headless) ----------------------------------------------------------------
 
 @mcp.tool()
+@_tracked
 def model_create(
     asset_id: str,
     script: str | None = None,
@@ -810,6 +871,7 @@ def model_create(
 
 
 @mcp.tool()
+@_tracked
 def model_revise(asset_id: str, script: str | None = None, note: str = "", worker: str = "auto",
                  project: str | None = None, edits: list[dict] | None = None,
                  part: str | None = None, add_part: str | None = None,
@@ -832,6 +894,7 @@ def model_revise(asset_id: str, script: str | None = None, note: str = "", worke
 
 
 @mcp.tool()
+@_tracked
 def model_preview(asset_id: str, textured_engine: str = "eevee", size: int = 256,
                   worker: str = "auto", project: str | None = None,
                   only_parts: list[str] | None = None,
@@ -857,6 +920,7 @@ def model_preview(asset_id: str, textured_engine: str = "eevee", size: int = 256
 
 
 @mcp.tool()
+@_tracked
 def reference_compare(reference: str, asset_id: str, tile: int = 192, image: bool = True,
                       worker: str = "auto", project: str | None = None) -> list:
     """Reference image (image asset id, or file path) beside the closest render of an asset, saved
@@ -868,6 +932,7 @@ def reference_compare(reference: str, asset_id: str, tile: int = 192, image: boo
 
 
 @mcp.tool()
+@_tracked
 def model_check(asset_id: str, project: str | None = None, base: str | None = None,
                 size: list[float | None] | None = None, size_tol: float = 0.02,
                 ignore: list[str] | None = None) -> dict:
@@ -882,6 +947,7 @@ def model_check(asset_id: str, project: str | None = None, base: str | None = No
 
 
 @mcp.tool()
+@_tracked
 def texture_bake(asset_id: str, maps: list[str] | None = None, size: int = 512,
                  inputs: dict | None = None, samples: int = 32, worker: str = "auto", project: str | None = None,
                  review: str | None = None, views: list[str | dict] | None = None,
@@ -930,6 +996,7 @@ def video_render(
 
 
 @mcp.tool()
+@_tracked
 def lod_generate(asset_id: str, levels: list[float] | None = None, project: str | None = None,
                  review: str | None = None, views: list[str | dict] | None = None,
                  render: str | None = None, tile: int | None = None, image: bool = True,
@@ -941,6 +1008,7 @@ def lod_generate(asset_id: str, levels: list[float] | None = None, project: str 
 
 
 @mcp.tool()
+@_tracked
 def rig_basic(asset_id: str, type: str, animations: list[str] | None = None,
               part: str | None = None, open_degrees: float = 105,
               hinge_side: str = "back", project: str | None = None,
