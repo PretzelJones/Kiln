@@ -36,7 +36,7 @@ def test_tools_registered():
             return {t.name for t in (await c.list_tools()).tools}
 
     assert anyio.run(go) == {
-        "project_init", "asset_list", "asset_info", "asset_revert", "project_status",
+        "part_save", "part_list", "part_use", "project_init", "asset_list", "asset_info", "asset_revert", "project_status",
         "animation_register", "video_register", "video_render", "sprite_from_image", "kiln_help", "config_get", "config_set",
         "sprite_create", "sprite_revise", "sprite_preview", "palette_check", "compare",
         "tileset_create", "spritesheet_export", "background_create",

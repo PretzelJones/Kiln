@@ -24,6 +24,7 @@ from .library.library import Library
 from .library import use as libuse
 from . import limits
 from .model3d import ops as m3d
+from . import parts_lib
 from . import refcompare
 from .model3d import video as m3dvideo
 from .model3d import blender as m3d_blender
@@ -948,6 +949,28 @@ def model_revise(asset_id: str, script: str | None = None, note: str = "", worke
     return _with_image(_wrap(m3d.model_revise, _project(project=project), asset_id, script, note,
                              worker=worker, edits=edits, part=part, add_part=add_part,
                              remove_part=remove_part, rv=rv, tier=tier))
+
+
+@mcp.tool()
+def part_save(asset_id: str, part: str, name: str, tags: list[str] | None = None,
+              description: str = "", overwrite: bool = False, allow_unapproved: bool = False,
+              project: str | None = None) -> dict:
+    """Save a part (script section; "main" for plain models) of an approved model to the parts
+    library of its style as `name`. allow_unapproved=true skips the approval check."""
+    return _wrap(parts_lib.part_save, _project(project=project), asset_id, part, name, tags,
+                 description, overwrite, allow_unapproved)
+
+
+@mcp.tool()
+def part_list(style: str | None = None, query: str = "", project: str | None = None) -> list:
+    """Saved parts of a style (default: the project's), filtered by words in name, tags, description."""
+    return _wrap(parts_lib.part_list, _project(project=project), style, query)
+
+
+@mcp.tool()
+def part_use(name: str, style: str | None = None, project: str | None = None) -> dict:
+    """A saved part's script, ready to use as a part in model_create(parts=) or model_revise(add_part=)."""
+    return _wrap(parts_lib.part_use, _project(project=project), name, style)
 
 
 @mcp.tool()
