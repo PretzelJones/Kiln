@@ -174,8 +174,21 @@ def _limited(fn):
 @mcp.tool()
 def kiln_help(topic: str = "overview") -> str:
     """Short briefing on what Kiln does and how to work with it. topic: overview | requests | tools |
-    limits. Call it once when you first work with Kiln; each topic is about 150 words."""
+    limits | roles. Call it once when you first work with Kiln; each topic is about 150 words."""
     return kiln_help_text.get(topic)
+
+
+@mcp.tool()
+def config_get() -> dict:
+    """Kiln config: revision/token limits and model+effort per role (builder, critic) and tier (simple, hero)."""
+    return {"limits": limits.load_limits(), "roles": limits.load_roles()}
+
+
+@mcp.tool()
+def config_set(role: str, tier: str, model: str | None = None, effort: str | None = None) -> dict:
+    """Set model and/or effort (low|medium|high|xhigh|max) for role builder|critic and tier simple|hero.
+    Kiln only stores it; the caller passes it to the Agent tool."""
+    return {"role": role, "tier": tier, **limits.set_role(role, tier, model, effort)}
 
 
 @mcp.tool()

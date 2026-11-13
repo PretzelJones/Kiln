@@ -75,3 +75,26 @@ def test_tool_returns_stop_not_error(root):
     assert not r.is_error
     out = payload(r)
     assert out["status"] == "STOP" and out["tokens_total"] == 5
+
+
+def test_roles_defaults_set_and_preserve(root):
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "kiln_config.json").write_text(json.dumps({"limits": {"no_improve_stop": 5}, "x": 1}))
+    d = payload(call("config_get"))
+    assert d["roles"]["critic"]["hero"] == {"model": "claude-sonnet-5-5", "effort": "medium"}
+    assert d["limits"]["no_improve_stop"] == 5
+    r = payload(call("config_set", {"role": "builder", "tier": "hero", "effort": "high"}))
+    assert r["effort"] == "high" and r["model"] == "claude-sonnet-5-5"
+    cfg = json.loads((root / "kiln_config.json").read_text())
+    assert cfg["x"] == 1 and cfg["limits"]["no_improve_stop"] == 5
+    assert limits.role_settings("builder", "hero")["effort"] == "high"
+    assert limits.role_settings("builder", "simple")["effort"] == "medium"
+
+
+def test_roles_validation(root):
+    from kiln.util import KilnError
+    for bad in ({"role": "x", "tier": "simple"}, {"role": "critic", "tier": "x"},
+                {"role": "critic", "tier": "simple", "effort": "ultra"},
+                {"role": "critic", "tier": "simple", "model": " "}):
+        with pytest.raises(KilnError):
+            limits.set_role(**bad)

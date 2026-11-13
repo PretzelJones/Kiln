@@ -110,3 +110,67 @@ def check(p: Project, asset_id: str, tier: str | None = None, improved: bool | N
     return {"stop": True, "status": "STOP", "asset_id": asset_id, "reason": STOP_REASON,
             "detail": "; ".join(why), "limits": s,
             "next": "Report the current state to the requester; only the coordinator may pass override=true."}
+
+
+# --- per-role model/effort settings (stored beside limits in kiln_config.json; Kiln only stores and reports) ---
+ROLES = ("builder", "critic")
+TIERS = ("simple", "hero")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+_ROLE_DEFAULT = {"model": "claude-sonnet-5-5", "effort": "medium"}
+
+
+def _raw_config() -> dict[str, Any]:
+    try:
+        data = read_json(config_path())
+        return data if isinstance(data, dict) else {}
+    except (ValueError, OSError):
+        return {}
+
+
+def load_roles() -> dict[str, Any]:
+    """All role/tier settings with defaults filled in (bad entries fall back)."""
+    user = _raw_config().get("roles")
+    user = user if isinstance(user, dict) else {}
+    out: dict[str, Any] = {}
+    for role in ROLES:
+        out[role] = {}
+        for tier in TIERS:
+            cur = dict(_ROLE_DEFAULT)
+            ent = (user.get(role) or {}).get(tier) if isinstance(user.get(role), dict) else None
+            if isinstance(ent, dict):
+                if isinstance(ent.get("model"), str) and ent["model"].strip():
+                    cur["model"] = ent["model"].strip()
+                if ent.get("effort") in EFFORTS:
+                    cur["effort"] = ent["effort"]
+            out[role][tier] = cur
+    return out
+
+
+def role_settings(role: str, tier: str = "simple") -> dict[str, str]:
+    """{"model","effort"} to pass to the Agent tool for this role and tier."""
+    if role not in ROLES:
+        raise KilnError(f"role must be one of {', '.join(ROLES)}")
+    if tier not in TIERS:
+        raise KilnError(f"tier must be one of {', '.join(TIERS)}")
+    return dict(load_roles()[role][tier])
+
+
+def set_role(role: str, tier: str, model: str | None = None, effort: str | None = None) -> dict[str, str]:
+    """Validate and save; other config keys (limits, unknown) are preserved."""
+    cur = role_settings(role, tier)
+    if model is not None:
+        if not isinstance(model, str) or not model.strip():
+            raise KilnError("model must be a non-empty string")
+        cur["model"] = model.strip()
+    if effort is not None:
+        if effort not in EFFORTS:
+            raise KilnError(f"effort must be one of {', '.join(EFFORTS)}")
+        cur["effort"] = effort
+    cfg = _raw_config()
+    roles = load_roles()
+    roles[role][tier] = cur
+    cfg["roles"] = roles
+    path = config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_json(path, cfg)
+    return cur
