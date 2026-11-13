@@ -193,3 +193,49 @@ def video_register(p: Project, asset_id: str, file_path: str, links: dict[str, l
         tags=tags, dimensions=meta, links=clean, overwrite=overwrite, revision_note="registered")
     return {"asset_id": e.id, "revision": e.current_revision, "master": e.master,
             "preview": e.preview, "links": e.links, **meta}
+
+
+# ---- plain image registration -----------------------------------------------------------------
+
+IMAGE_TYPES = ("sprite", "tile", "ui", "background", "texture")
+
+
+def image_register(p: Project, asset_id: str, file_path: str, type: str = "background",
+                   tags: list[str] | None = None, description: str = "", source: str = "",
+                   category: str = "", license: str = "proprietary", copy_to_library: bool = False,
+                   overwrite: bool = False) -> dict[str, Any]:
+    """Register an existing png/jpg/webp as an asset, unprocessed (needs_review)."""
+    from PIL import Image
+
+    validate_name(asset_id, "asset id")
+    if type not in IMAGE_TYPES:
+        raise KilnError(f"type must be one of {list(IMAGE_TYPES)}.")
+    src = Path(file_path).expanduser()
+    if not src.is_file():
+        raise KilnError(f"File not found: {src}")
+    try:
+        with Image.open(src) as im:
+            w, h = im.size
+            fmt = (im.format or "").lower()
+    except Exception as exc:
+        raise KilnError(f"{src.name!r} isn't a readable image: {exc}") from exc
+    ext = {"png": ".png", "jpeg": ".jpg", "webp": ".webp"}.get(fmt)
+    if not ext:
+        raise KilnError(f"{src.name!r} is {fmt or 'unknown'}; want png, jpg or webp.")
+    data = src.read_bytes()
+    spec = {"kind": "registered_image", "source_file": src.name, "source": source}
+    e = p.commit_generation(
+        asset_id=asset_id, type=type, spec=spec, master=data, master_ext=ext,
+        preview=data, preview_ext=ext, category=category or type, description=description,
+        tags=tags, dimensions={"width": w, "height": h}, license=license, notes=source,
+        source_url=source if source.startswith("http") else "", overwrite=overwrite,
+        revision_note=f"registered {src.name}" + (f" ({source})" if source else ""))
+    out = {"asset_id": e.id, "revision": e.current_revision, "master": e.master,
+           "preview": e.preview, "size": [w, h], "needs_review": e.needs_review}
+    if copy_to_library:
+        dest = p.root / "library" / "images" / f"{asset_id}{ext}"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if dest.resolve() != src.resolve():
+            shutil.copyfile(src, dest)
+        out["library_copy"] = p.rel(dest)
+    return out

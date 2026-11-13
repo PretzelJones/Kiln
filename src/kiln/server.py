@@ -865,6 +865,19 @@ def video_register(asset_id: str, file_path: str, links: dict | None = None, pos
                  description, render, overwrite)
 
 
+@mcp.tool()
+@_tracked
+def image_register(asset_id: str, file_path: str, type: str = "background", tags: list[str] | None = None,
+                   description: str = "", source: str = "", category: str = "", license: str = "proprietary",
+                   copy_to_library: bool = False, overwrite: bool = False,
+                   style: str | None = None, project: str | None = None) -> dict:
+    """Register an existing png/jpg/webp as an asset with history, as is (no processing), marked
+    needs_review. type: sprite|tile|ui|background|texture. source: note on where it came from.
+    copy_to_library also copies the file to library/images/."""
+    return _wrap(media.image_register, _project(style, project), asset_id, file_path, type, tags,
+                 description, source, category, license, copy_to_library, overwrite)
+
+
 # ---- 3D (Blender, headless) ----------------------------------------------------------------
 
 @mcp.tool()

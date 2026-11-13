@@ -47,7 +47,7 @@ def test_tools_registered():
         "model_revise", "model_preview", "model_check", "texture_bake", "lod_generate",
         "rig_basic", "render_times", "export", "asset_pull", "export_profiles",
         "style_list", "style_create", "project_list", "project_set_style", "reference_compare",
-        "tokens_log",
+        "tokens_log", "image_register",
     }
 
 
@@ -304,3 +304,29 @@ def test_tokens_logged_and_totalled(root):
     assert p.get("coin").revisions[-1]["tokens"] == 750
     assert call("tokens_log", {"asset_id": "coin", "tokens": -1}).is_error
     assert call("tokens_log", {"asset_id": "nope", "tokens": 1}).is_error
+
+
+def test_image_register(root, tmp_path):
+    from PIL import Image
+    call("project_init", {"name": "demo"})
+    f = tmp_path / "wall.png"
+    Image.new("RGB", (8, 4), (10, 20, 30)).save(f)
+    r = payload(call("image_register", {"asset_id": "wall", "file_path": str(f), "tags": ["bg"],
+                                        "source": "gemini", "copy_to_library": True, "tokens": 5}))
+    assert r["size"] == [8, 4] and r["needs_review"] and r["tokens_total"] == 5
+    assert (root / "library" / "images" / "wall.png").is_file()
+    info = payload(call("asset_info", {"asset_id": "wall"}))
+    assert info["type"] == "background" and info["tags"] == ["bg"]
+    assert call("image_register", {"asset_id": "wall", "file_path": str(f)}).is_error
+    assert call("image_register", {"asset_id": "x", "file_path": str(f), "type": "sfx"}).is_error
+    bad = tmp_path / "t.txt"; bad.write_text("no")
+    assert call("image_register", {"asset_id": "y", "file_path": str(bad)}).is_error
+
+
+def test_scripts_require_root(tmp_path):
+    import os, subprocess, sys
+    env = {k: v for k, v in os.environ.items() if k != "KILN_ROOT"}
+    for s in ("call.py", "verify_stdio.py"):
+        r = subprocess.run([sys.executable, str(Path(__file__).parent.parent / "scripts" / s)],
+                           env=env, capture_output=True, text=True)
+        assert r.returncode != 0 and "KILN_ROOT" in r.stderr
