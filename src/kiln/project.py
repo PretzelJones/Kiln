@@ -70,6 +70,39 @@ PART_RE = re.compile(r"^[a-z0-9][a-z0-9_]*\.[a-z0-9]+$")
 _lock = threading.RLock()  # MCP SDK v2 runs sync tools on worker threads.
 
 
+STATUSES = ("needs_review", "approved", "rejected")
+
+
+def status_of(e: "AssetEntry | dict") -> str:
+    """needs_review (default) | approved | rejected (needs_review after a 'redo' verdict on the
+    current revision). Derived from needs_review and the review history."""
+    d = e if isinstance(e, dict) else e.to_dict()
+    if not d.get("needs_review", True):
+        return "approved"
+    cur = [r for r in d.get("reviews", []) if r.get("revision") == d.get("current_revision")
+           and r.get("verdict") != "comment"]
+    return "rejected" if cur and cur[-1].get("verdict") == "redo" else "needs_review"
+
+
+def last_reject_note(e: "AssetEntry | dict") -> str:
+    """Note of the latest 'redo' verdict, unless an approval came after it ('' if none)."""
+    d = e if isinstance(e, dict) else e.to_dict()
+    for r in reversed(d.get("reviews", [])):
+        if r.get("verdict") == "approve":
+            return ""
+        if r.get("verdict") == "redo":
+            return r.get("note", "")
+    return ""
+
+
+def is_approved(project: "Project", asset_id: str) -> bool:
+    """True if the asset exists in the project and is approved (for example sources and parts)."""
+    try:
+        return status_of(project.get(asset_id)) == "approved"
+    except NotFoundError:
+        return False
+
+
 def root_from_env() -> Path:
     return Path(os.environ.get("KILN_ROOT", DEFAULT_ROOT)).expanduser().resolve()
 

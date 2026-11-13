@@ -159,7 +159,7 @@ def test_read_only(server):
     req = urllib.request.Request(server + "/api/assets", data=b"{}", method="POST")
     with pytest.raises(urllib.error.HTTPError) as e:
         urllib.request.urlopen(req, timeout=5)
-    assert e.value.code in (501, 405)
+    assert e.value.code in (501, 405, 404)
 
 
 def test_model_thumb_crops_textured_view(root, server):
@@ -193,3 +193,43 @@ def test_project_filter_and_extra_root(root, server, tmp_path):
     lib = ls.Library(root / "game_a", extra=tmp_path / "more")
     assert list(lib.projects()) == ["game_a", "game_c"]
     assert [a["project"] for a in lib.listing("game_c")["assets"]] == []
+
+
+def _post(url, body, token=None, headers=None):
+    h = {"Content-Type": "application/json", **(headers or {})}
+    if token:
+        h["X-Kiln-CSRF"] = token
+    req = urllib.request.Request(url, json.dumps(body).encode(), h, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read() or b"{}")
+
+
+def test_approve_reject_flow(server, root):
+    import re
+
+    from kiln.project import Project, is_approved, last_reject_note
+    page = get(server + "/")[1].decode()
+    token = re.search(r'name="kiln-csrf" content="([^"]+)"', page).group(1)
+    assert token != "__KILN_CSRF__"
+    u = server + "/api/asset/game_a/hero/"
+    assert json.loads(get(server + "/api/asset/game_a/hero")[1])["status"] == "needs_review"
+    # no / wrong token, foreign origin: refused, nothing changes
+    assert _post(u + "reject", {"note": "x"})[0] == 403
+    assert _post(u + "reject", {"note": "x"}, "wrong")[0] == 403
+    assert _post(u + "reject", {"note": "x"}, token, {"Origin": "http://evil.example"})[0] == 403
+    p = Project(root / "game_a")
+    assert not p.get("hero").reviews
+    s, r = _post(u + "reject", {"note": "legs too short"}, token)
+    assert s == 200 and r["status"] == "rejected" and r["last_reject_note"] == "legs too short"
+    d = json.loads(get(server + "/api/asset/game_a/hero")[1])
+    assert d["status"] == "rejected" and d["reviews"][-1]["note"] == "legs too short"
+    assert d["reviews"][-1]["at"] and not is_approved(p, "hero")
+    s, r = _post(u + "approve", {"note": "ok"}, token)
+    assert r["status"] == "approved" and is_approved(p, "hero") and last_reject_note(p.get("hero")) == ""
+    assert not is_approved(p, "nope")
+    assert _post(server + "/api/asset/game_a/nope/approve", {}, token)[0] == 404
+    assert _post(u + "approve", {"note": 5}, token)[0] == 400
+    assert _post(u + "delete", {}, token)[0] == 404

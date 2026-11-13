@@ -29,7 +29,8 @@ from .model3d import video as m3dvideo
 from .model3d import blender as m3d_blender
 from .export import exporter as kexport
 from .export import serve as kserve
-from .project import AssetEntry, Project, project_dirs, projects_root, resolve_project
+from .project import (AssetEntry, Project, last_reject_note, project_dirs, projects_root,
+                      resolve_project, status_of)
 from .util import KilnError, validate_name
 
 log = logging.getLogger("kiln")  # logging goes to stderr; stdout is the MCP wire
@@ -126,6 +127,9 @@ def _tracked(fn):
             if tokens is not None:
                 _wrap(p.log_tokens, aid, tokens, role)
             head["tokens_total"] = p.asset_tokens_total(aid)
+            note = last_reject_note(p.get(aid))
+            if note:
+                head["last_reject_note"] = note
         except ToolError:
             raise
         except Exception:
@@ -277,6 +281,8 @@ def asset_info(asset_id: str, project: str | None = None) -> dict:
     p = _project(project=project)
     e = _wrap(p.get, asset_id)
     d = e.to_dict()
+    d["status"] = status_of(e)
+    d["last_reject_note"] = last_reject_note(e)
     d["files_present"] = {
         k: p.abs(getattr(e, k)).is_file() for k in ("master", "source_spec", "preview")
     }

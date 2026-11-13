@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="kiln-csrf" content="__KILN_CSRF__">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kiln Library</title>
 <style>
@@ -223,7 +224,7 @@ async function openDetail(project, id) {
   else media = `<div class="big"><img src="${a.image || a.preview}" alt="${esc(a.id)}"></div>` + (a.preview && a.image ? `<div class="big" style="margin-top:10px"><img style="image-rendering:auto" src="${a.preview}" alt="preview sheet"></div>` : "");
   const rows = [["Project", a.project], ["Type", a.type + (a.category ? " · " + a.category : "")], ["Revision", "r" + String(a.revision).padStart(3, "0")],
     ["Updated", fmtDate(a.updated)], ["Created", fmtDate(a.created)], ["Tags", a.tags.join(", ") || "—"],
-    ["Description", a.description || "—"], ["Status", a.needs_review ? "needs review" : "approved"]];
+    ["Description", a.description || "—"], ["Status", ({approved: "approved", rejected: "rejected"})[a.status] || "needs review"]];
   if (d.width) rows.push(["Size", `${d.width}×${d.height}` + (d.frames > 1 ? `, ${d.frames} frames` : "")]);
   if (d.duration_s) rows.push(["Duration", fmtDur(d.duration_s)]);
   if (d.fps) rows.push(["FPS", d.fps]);
@@ -243,6 +244,9 @@ async function openDetail(project, id) {
   <div class="dbody">${media}
     ${a.uses && a.uses.length ? `<section><h3>Shown in this video</h3><div class="refs">${a.uses.map(r => refCard(r, roleLabel[r.role] || r.role)).join("")}</div></section>` : ""}
     ${a.seen_in && a.seen_in.length ? `<section><h3>See it in action</h3><div class="refs">${a.seen_in.map(r => refCard(r, "video")).join("")}</div></section>` : ""}
+    <section><h3>Review</h3>${a.last_reject_note ? `<div class="sub">Last reject note: ${esc(a.last_reject_note)}</div>` : ""}
+      <textarea id="rnote" rows="2" maxlength="2000" placeholder="Note (optional)" style="width:100%;margin:6px 0"></textarea>
+      <button onclick="review('${esc(a.project)}','${esc(a.id)}','approve')">Approve</button> <button onclick="review('${esc(a.project)}','${esc(a.id)}','reject')">Reject</button> <span class="sub" id="rmsg"></span></section>
     <section><h3>Pull into your app</h3><div class="pull"><code>${esc(say)}</code><button class="copy" data-copy="${esc(say)}">Copy</button></div>
       <div class="sub" style="margin-top:6px">Tell Claude Code this in your app's session. Kiln project: <b>${esc(a.pull.project)}</b>.</div></section>
     <section><h3>Details</h3><table>${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join("")}</table></section>
@@ -253,6 +257,14 @@ async function openDetail(project, id) {
   </div>`;
   hydrate(dlg);
 }
+async function review(project, id, verb) {
+  const msg = $("#rmsg"), csrf = document.querySelector('meta[name=kiln-csrf]').content;
+  const r = await fetch(`/api/asset/${encodeURIComponent(project)}/${encodeURIComponent(id)}/${verb}`, {method: "POST",
+    headers: {"Content-Type": "application/json", "X-Kiln-CSRF": csrf}, body: JSON.stringify({note: $("#rnote").value})});
+  if (!r.ok) { msg.textContent = "Failed (" + r.status + ")"; return; }
+  openDetail(project, id);
+}
+window.review = review;
 window.openDetail = openDetail;
 load().catch(() => { $("#grid").innerHTML = '<div class="empty">Couldn\'t load the library.</div>'; });
 </script>

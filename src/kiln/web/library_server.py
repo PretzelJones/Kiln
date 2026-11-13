@@ -1,10 +1,11 @@
-"""kiln-library-server: a read-only, LAN-only web page for browsing every asset Kiln has made.
+"""kiln-library-server: a LAN-only web page for browsing every asset Kiln has made.
 
 Library root ($KILN_LIBRARY_ROOT, else $KILN_ROOT): either one Kiln project (a folder with
 assets.json) or a folder of projects (each subfolder with its own assets.json). With $KILN_PROJECTS
 set (and no $KILN_LIBRARY_ROOT) its projects are listed too. /api/assets?project=<name> and the
-page's project selector (also ?project= in the page URL) show one project; default = all. Nothing is
-written, nothing needs a login, and only files that belong to assets are served: never anything
+page's project selector (also ?project= in the page URL) show one project; default = all. Nothing
+needs a login. The only writes: POST /api/asset/<project>/<id>/approve|reject {note} (review status,
+guarded by a per-process CSRF token in the page + same-origin check). Only files that belong to assets are served: never anything
 under a dot-folder (.kiln/ holds serve_token and mcp_token), never workers.json, never source
 code. See docs/LIBRARY_WEB.md.
 """
@@ -12,10 +13,12 @@ code. See docs/LIBRARY_WEB.md.
 from __future__ import annotations
 
 import gzip
+import hmac
 import json
 import mimetypes
 import os
 import re
+import secrets
 import socket
 import sys
 import threading
@@ -23,6 +26,9 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+
+from kiln.project import Project, last_reject_note, status_of
+from kiln.util import KilnError
 
 DEFAULT_PORT = 47655
 STATIC = Path(__file__).resolve().parent / "static"
@@ -102,6 +108,7 @@ class Library:
              "category": e.get("category", ""), "description": e.get("description", ""),
              "tags": e.get("tags", []), "created": e.get("created"), "updated": e.get("updated"),
              "revision": e.get("current_revision"), "needs_review": e.get("needs_review", False),
+             "status": status_of(e), "last_reject_note": last_reject_note(e),
              "license": e.get("license"), "dimensions": {
                  k: d[k] for k in ("width", "height", "frames", "durations_ms", "tile_size",
                                    "columns", "rows", "count", "duration_s", "tris", "key",
@@ -166,6 +173,15 @@ class Library:
         return {"sections": [{"key": k, "label": lab, "count": counts[k]} for k, lab in SECTIONS],
                 "projects": names, "project": project or "", "tags": tags, "assets": cards,
                 "root": self.root.name}
+
+    # ---- review (the only writes) --------------------------------------------------------
+    def review(self, key: str, asset_id: str, verdict: str, note: str) -> dict:
+        d = self.projects().get(key)
+        if d is None or asset_id not in self.manifest(key).get("assets", {}):
+            raise KeyError(asset_id)
+        e = Project(d).set_review(asset_id, verdict, note)
+        return {"project": key, "id": asset_id, "status": status_of(e),
+                "needs_review": e.needs_review, "last_reject_note": last_reject_note(e)}
 
     # ---- detail --------------------------------------------------------------------------
     def detail(self, key: str, asset_id: str) -> dict:
@@ -309,6 +325,7 @@ class Library:
 
 class Handler(BaseHTTPRequestHandler):
     library: Library = None  # set on the subclass
+    csrf: str = ""  # per-process token, embedded in the served page
     server_version = "kiln-library"
 
     def log_message(self, *a):
@@ -333,6 +350,34 @@ class Handler(BaseHTTPRequestHandler):
             extra["Content-Encoding"] = "gzip"
         self._send(code, body, "application/json", extra)
 
+    MAX_BODY = 8192
+
+    def do_POST(self) -> None:  # noqa: N802
+        m = re.fullmatch(r"/api/asset/([^/]+)/([^/]+)/(approve|reject)", urllib.parse.urlparse(self.path).path)
+        if not m:
+            return self._json({"error": "not found"}, 404)
+        host, origin = self.headers.get("Host", ""), self.headers.get("Origin")
+        if (not hmac.compare_digest(self.headers.get("X-Kiln-CSRF", ""), self.csrf)
+                or (origin is not None and urllib.parse.urlparse(origin).netloc != host)
+                or self.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none")
+                or not self.headers.get("Content-Type", "").startswith("application/json")):
+            return self._json({"error": "forbidden"}, 403)
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+            if not 0 <= n <= self.MAX_BODY:
+                return self._json({"error": "body too large"}, 413)
+            body = json.loads(self.rfile.read(n) or b"{}")
+            note = body.get("note", "") if isinstance(body, dict) else None
+            if not isinstance(note, str) or len(note) > 2000:
+                return self._json({"error": "note must be a string up to 2000 chars"}, 400)
+            res = self.library.review(urllib.parse.unquote(m.group(1)), urllib.parse.unquote(m.group(2)),
+                                      "approve" if m.group(3) == "approve" else "redo", note.strip())
+            return self._json(res)
+        except KeyError:
+            return self._json({"error": "not found"}, 404)
+        except (KilnError, ValueError, OSError):
+            return self._json({"error": "bad request"}, 400)
+
     do_HEAD = lambda self: self.do_GET()  # noqa: E731
 
     def do_GET(self) -> None:  # noqa: N802
@@ -343,8 +388,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/health":
                 return self._json({"kiln": "library", "ok": True, "projects": list(lib.projects())})
             if path == "/" or path == "/index.html":
-                return self._send(200, (STATIC / "index.html").read_bytes(), "text/html; charset=utf-8",
-                                  {"Cache-Control": "no-cache"})
+                page = (STATIC / "index.html").read_bytes().replace(b"__KILN_CSRF__", self.csrf.encode())
+                return self._send(200, page, "text/html; charset=utf-8", {"Cache-Control": "no-store"})
             if path == "/static/model-viewer.min.js":
                 return self._send(200, (STATIC / "model-viewer.min.js").read_bytes(),
                                   "text/javascript", {"Cache-Control": "public, max-age=604800"})
@@ -421,7 +466,8 @@ class DualStackServer(ThreadingHTTPServer):
 
 def make_server(root: Path, host: str = "::", port: int = DEFAULT_PORT,
                 extra: Path | None = None) -> ThreadingHTTPServer:
-    handler = type("LibraryHandler", (Handler,), {"library": Library(root, extra)})
+    handler = type("LibraryHandler", (Handler,), {"library": Library(root, extra),
+                                                  "csrf": secrets.token_urlsafe(32)})
     cls = DualStackServer if ":" in host else ThreadingHTTPServer
     return cls((host, port), handler)
 
@@ -443,7 +489,7 @@ def main() -> None:
                       else None)
     projects = list(srv.RequestHandlerClass.library.projects())
     print(f"kiln-library-server: {root.resolve()}  projects: {projects or 'none yet'}\n"
-          f"  http://<this host>:{args.port}/   (read-only, no login: keep it on your LAN)",
+          f"  http://<this host>:{args.port}/   (no login, review buttons only: keep it on your LAN)",
           file=sys.stderr)
     try:
         srv.serve_forever()
