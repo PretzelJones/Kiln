@@ -47,7 +47,7 @@ model_create.
 full-size images. When a sprite is wanted and a reference picture exists (the app's own art, a Gemini image, a file \
 in library/inbox/), sprite_from_image converts it (background removed, palette-snapped, outlined); recommend it \
 when it fits, then review the result like any sprite. kiln_help(topic) gives a short briefing on how to work with Kiln.
-- Review before showing the user. Images: view the preview PNG and run palette_check; fix silhouette, \
+- Review before showing the user. Images: view the preview PNG and (pixel styles) run palette_check; fix silhouette, \
 readability at 1x, palette and top-left lighting. Sounds: you can't hear, so read sfx_analyze (clipping, clicks, \
 length, muddy low end, loudness) and fix what the numbers show. 3D: view the preview sheet and model_check. \
 Revise at most 3 times, then report.
@@ -425,7 +425,7 @@ def sprite_create(
         Globals: W, H, FRAMES, SEED, PALETTE, rng, Image, ImageDraw, ImageFilter, ImageChops, math,
         new_canvas(). Define render(i) -> RGBA Image, or set result = Image | [Image].
     width/height are required for svg/pillow and checked for grid. Collisions are rejected unless
-    overwrite=true (history is kept). After creating, view the preview PNG and run palette_check.
+    overwrite=true (history is kept). After creating, view the preview PNG; run palette_check (pixel styles only).
     style: optional style name from style_list; default is the project's style.
     """
     return _wrap(img.sprite_create, _project(style, project), asset_id=asset_id, format=format, source=source,
@@ -501,8 +501,8 @@ def sprite_preview(asset_id: str, project: str | None = None, display_px: int | 
 @mcp.tool()
 @_tracked
 def palette_check(asset_id: str, project: str | None = None) -> dict:
-    """Check an image asset against style.json: off-palette colors (with nearest palette color),
-    stray semi-transparent pixels, outline gaps on the silhouette edge, and border clipping."""
+    """Pixel styles only (others: "not applicable"). Check an image asset against style.json: off-palette
+    colors (with nearest palette color), stray semi-transparent pixels, outline gaps, border clipping."""
     return _wrap(img.palette_check, _project(project=project), asset_id)
 
 

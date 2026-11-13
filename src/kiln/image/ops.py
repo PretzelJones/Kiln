@@ -67,7 +67,8 @@ def _seed(seed: int | None) -> int:
 
 
 def _palette(p: Project) -> list[str]:
-    return style_mod.pixel_palette_colors(p.load_style())
+    st = p.load_style()
+    return style_mod.pixel_palette_colors(st) if style_mod.is_pixel_style(st) else []
 
 
 # ---- previews ----------------------------------------------------------------------
@@ -99,7 +100,7 @@ def build_previews(p: Project, asset_id: str, type: str, frames: list[Image.Imag
                            preview.parallax_gif([(im, f) for _, im, f in bg_layers]))
         extras["parallax_gif"] = xp["parallax_gif"]
     else:
-        if style_mod.is_smooth_style(p.load_style()):
+        if not style_mod.is_pixel_style(p.load_style()):
             sheet = preview.smooth_sheet(frames, asset_id, display_px)
         else:
             sheet = preview.preview_sheet(frames, asset_id)
@@ -221,8 +222,12 @@ def _revise_image(p: Project, e: AssetEntry, spec: dict, kind: str, source: Any,
 
 def palette_check(p: Project, asset_id: str) -> dict[str, Any]:
     e = _image_entry(p, asset_id)
+    style = p.load_style()
+    if not style_mod.is_pixel_style(style):
+        return {"asset_id": e.id, "revision": e.current_revision, "ok": True, "applicable": False,
+                "note": "not applicable: style is not pixel"}
     frames, _, _ = load_frames(p, e)
-    res = analysis.palette_check(frames, p.load_style(), tiling=e.type == "tile")
+    res = analysis.palette_check(frames, style, tiling=e.type == "tile")
     if e.type == "background":  # full-bleed art: outlines/border contact aren't meaningful
         res["outline"]["note"] = "not applicable to backgrounds"
         res["issues"] = [i for i in res["issues"] if "outline" not in i and "border" not in i]

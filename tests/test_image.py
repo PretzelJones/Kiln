@@ -383,3 +383,32 @@ def test_bwrap_remounts_home_readonly(tmp_path):
     home = str(sandbox.Path.home().resolve())
     assert cmd.index("--remount-ro") > cmd.index("--tmpfs", cmd.index("/tmp") + 1)
     assert cmd[cmd.index("--remount-ro") + 1] == home
+
+
+# ---- item 20: pixel rules only for pixel styles ------------------------------------------
+
+@pytest.fixture
+def painted_proj(tmp_path: Path) -> Project:
+    p = Project(tmp_path / "painted")
+    p.init("painted_test", 1, "pico8", sections="painted_2d,audio")
+    return p
+
+
+def test_palette_check_not_applicable_for_non_pixel(painted_proj):
+    ops.sprite_create(painted_proj, asset_id="blob", format="grid",
+                      source={"palette": {"x": "#123456"}, "rows": ["xx", "xx"]})
+    res = ops.palette_check(painted_proj, "blob")
+    assert res["ok"] and res["applicable"] is False and "not pixel" in res["note"]
+
+
+def test_preview_smooth_for_non_pixel(painted_proj):
+    ops.sprite_create(painted_proj, asset_id="blob", format="grid",
+                      source={"palette": {"x": "#123456"}, "rows": ["xx", "xx"]})
+    with Image.open(painted_proj.abs(ops.sprite_preview(painted_proj, "blob")["preview"])) as im:
+        assert im.width > 0
+
+
+def test_sprite_from_image_rejects_non_pixel(painted_proj):
+    from kiln.image import convert
+    with pytest.raises(KilnError, match="not pixel"):
+        convert.sprite_from_image(painted_proj, asset_id="a", image="x.png", width=16)

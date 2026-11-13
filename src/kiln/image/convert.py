@@ -101,6 +101,8 @@ def sprite_from_image(p: Project, *, asset_id: str, image: str, width: int, heig
     if align not in ("bottom", "center"):
         raise KilnError("align must be 'bottom' or 'center'.")
     style = p.load_style()
+    if not style_mod.is_pixel_style(style):
+        raise KilnError("sprite_from_image snaps to a pixel palette; not applicable: style is not pixel.")
     colors = style_mod.pixel_palette_colors(style)
     pal = np.array([parse_color(c)[:3] for c in colors], dtype=np.uint8)
     ol = style_mod.outline_rules(style)
