@@ -30,6 +30,7 @@ WantedBy=multi-user.target
 ## Library root assumptions
 - The root is **either** one Kiln project (a folder containing `assets.json`) **or** a folder of projects, each subfolder having its own `assets.json`. Projects appear in the project dropdown (hidden when there's only one). Folder names must match `[A-Za-z0-9][A-Za-z0-9_.-]*`; dot-folders are ignored.
 - Example for CT 113: `KILN_LIBRARY_ROOT=/home/kiln` finds `/home/kiln/kiln_project` and any sibling project folders. Pointing it at `/home/kiln/kiln_project` itself shows just that one project.
+- Multiple Kiln projects (`KILN_PROJECTS`): when set (and `KILN_LIBRARY_ROOT` is not), its projects are listed too. `/api/assets?project=<name>` and the page URL `/?project=<name>` show one project; the dropdown default is all projects, as before.
 - Storage is local to the machine. Nothing is copied, indexed or written; the manifest is re-read when `assets.json` changes.
 
 ## What's shown

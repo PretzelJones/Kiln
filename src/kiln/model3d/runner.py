@@ -67,6 +67,29 @@ def world_bbox(objs=None):
     return lo, hi
 
 
+def parts_in_scene() -> dict[str, list[str]]:
+    """part name -> object names, from the kiln_part property set by kiln3d.part()."""
+    out: dict[str, list[str]] = {}
+    for o in bpy.data.objects:
+        if "kiln_part" in o:
+            out.setdefault(str(o["kiln_part"]), []).append(o.name)
+    return out
+
+
+def isolate_parts(names):
+    """Preview hook: delete the objects of every part not in `names` (children are kept in place)."""
+    keep = set(names)
+    drop = [o for o in bpy.data.objects if "kiln_part" in o and o["kiln_part"] not in keep]
+    gone = set(drop)
+    for o in bpy.data.objects:
+        if o not in gone and o.parent in gone:
+            mw = o.matrix_world.copy()
+            o.parent = None
+            o.matrix_world = mw
+    for o in drop:
+        bpy.data.objects.remove(o, do_unlink=True)
+
+
 # ---- export / save -----------------------------------------------------------------------------
 
 def save_blend(path):
@@ -430,6 +453,9 @@ def run_preview():
     p = JOB["preview"]
     size = p.get("size", 256)
     modes = p.get("modes", ["solid", "wireframe", "textured"])
+    views = [tuple(v[:2]) for v in p["views"]] if p.get("views") else VIEWS
+    if p.get("only_parts"):  # closeup: after check/save/export, so the stored model is untouched
+        isolate_parts(p["only_parts"])
     tex_engine = {"eevee": "BLENDER_EEVEE", "cycles": "CYCLES",
                   "workbench": "BLENDER_WORKBENCH"}[p.get("textured_engine", "eevee")]
     lo, hi = world_bbox()
@@ -452,7 +478,7 @@ def run_preview():
         else:
             configure(tex_engine, size, p.get("samples", 32 if tex_engine == "CYCLES" else 16))
         files = []
-        for i, (az, el) in enumerate(VIEWS):
+        for i, (az, el) in enumerate(views):
             cam = make_camera(center, radius, az, el)
             f = os.path.join(OUT, f"view_{mode}_{i}.png")
             render_to(f)
@@ -498,7 +524,7 @@ def run_preview():
     for l in lights:
         bpy.data.objects.remove(l, do_unlink=True)
     return {"frames": frames, "animation": anim, "times": times,
-            "views": [{"azimuth": a, "elevation": e} for a, e in VIEWS]}
+            "views": [{"azimuth": a, "elevation": e} for a, e in views]}
 
 
 # ---- ops: bake / lod / rig ---------------------------------------------------------------------
@@ -1080,6 +1106,9 @@ def main():
     else:
         bpy.ops.wm.open_mainfile(filepath=P(JOB["blend_in"]))
         RESULT["device"] = setup_gpu()
+    RESULT["model_parts"] = parts_in_scene()
+    if JOB.get("only_parts"):
+        isolate_parts(JOB["only_parts"])
     for op in JOB.get("ops", []):  # bake / lod / rig, in order
         t = time.time()
         if op == "bake":
@@ -1113,6 +1142,8 @@ try:
     main()
 except Exception as exc:  # noqa: BLE001
     RESULT["error"] = f"{type(exc).__name__}: {exc}"
+    if k.current_part():
+        RESULT["error"] += f" (in part {k.current_part()!r})"
     RESULT["traceback"] = traceback.format_exc()[-4000:]
 with open(os.path.join(OUT, "result.json"), "w") as f:
     json.dump(RESULT, f, indent=1, default=str)

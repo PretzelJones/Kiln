@@ -238,3 +238,104 @@ print("PROBE", json.dumps({"spin": [zrange("spin", f) for f in (1, 13, 25)],
     assert r["spin"][1] == r["spin"][0] and r["spin"][2] == r["spin"][0]   # a vertical spin keeps the height range
     (z0, z1), (u0, u1) = r["idle"]
     assert u0 > z0 + 0.01 and (u1 - u0) == pytest.approx(z1 - z0, abs=1e-3)  # idle lifts, doesn't tilt
+
+
+# ---- part based models --------------------------------------------------------------------------
+
+PARTS = {
+    "base": 'wood = k.mat("wood", 4)\nbase = k.box("base", (0.9, 0.55, 0.45), material=wood)\n',
+    "lid": 'lid = k.box("lid", (0.92, 0.57, 0.2), location=(0, 0, 0.45), material=wood)\n'
+           'k.parent(lid, base)\n',
+}
+
+
+def test_build_script_runs_sections_in_order_sharing_namespace():
+    calls = []
+
+    class FakeK:
+        begin_part = staticmethod(lambda n: calls.append(("begin", n)))
+        end_part = staticmethod(lambda: calls.append(("end",)))
+
+    src = ops.build_script({"a": "x = 1\nif x:\n    y = 2", "b": "z = x + y"})
+    g = {"k": FakeK}
+    exec(compile(src, "s", "exec"), g)
+    assert g["z"] == 3
+    assert calls == [("begin", "a"), ("end",), ("begin", "b"), ("end",)]
+
+
+def test_spec_parts_and_revise_parts_rules():
+    plain = {"script": "a = 1\nb = 2\n"}
+    assert ops.spec_parts(plain) == {"main": "a = 1\nb = 2\n"}
+    new, info = ops._revise_parts(plain, None, [{"find": "b = 2", "replace": "b = 3"}], "main", None, None)
+    assert new == {"main": "a = 1\nb = 3\n"} and info == {"patch": True, "edits": 1, "part": "main"}
+    assert ops._spec_with_parts(plain, new) == {"script": "a = 1\nb = 3\n"}  # stays a plain model
+    spec = ops._spec_with_parts(plain, {"main": "a = 1\n", "extra": "c = 1"})
+    assert list(spec["parts"]) == ["main", "extra"] and spec["script"].count("begin_part") == 2
+    new, info = ops._revise_parts(spec, "c = 9", None, "extra", None, None)
+    assert new == {"main": "a = 1\n", "extra": "c = 9"} and info == {"part": "extra"}
+    new, info = ops._revise_parts(spec, "d = 1", None, None, "third", None)
+    assert list(new) == ["main", "extra", "third"] and info == {"part_added": "third"}
+    new, info = ops._revise_parts(spec, None, None, None, None, "main")
+    assert list(new) == ["extra"] and info == {"part_removed": "main"}
+    for args, msg in [((None, None, None, None, None), "exactly one"),
+                      (("x", None, "nope", None, None), "No part 'nope'"),
+                      (("x", None, "extra", "other", None), "exactly one"),
+                      (("x", None, None, "extra", None), "already exists"),
+                      ((None, None, None, None, "gone"), "No part 'gone'"),
+                      (("x", [{"find": "a", "replace": "b"}], None, "x2", None), "do not take edits")]:
+        with pytest.raises(KilnError, match=msg):
+            ops._revise_parts(spec, *args)
+    with pytest.raises(KilnError, match="only part"):
+        ops._revise_parts({"script": "a"}, None, None, None, None, "main")
+
+
+def test_model_create_parts_validation(proj):
+    with pytest.raises(KilnError, match="not both"):
+        ops.model_create(proj, asset_id="x", script="a=1", parts={"p": "a=1"})
+    with pytest.raises(KilnError, match="non-empty mapping"):
+        ops.model_create(proj, asset_id="x", parts={})
+    with pytest.raises(KilnError, match="part name"):
+        ops.model_create(proj, asset_id="x", parts={"Bad Name": "a=1"})
+    with pytest.raises(KilnError, match="script must be"):
+        ops.model_create(proj, asset_id="x")
+
+
+def test_model_revise_part_patch_records_parts(proj, monkeypatch):
+    from kiln.image import ops as img
+    img.sprite_create(proj, asset_id="stub", format="grid",
+                      source={"palette": {"k": "#000000"}, "rows": ["kk", "kk"]})
+    e = proj.get("stub")
+    spec = ops._spec_with_parts({"kind": "model", "seed": 1, "category": "prop", "ops": []},
+                                {"base": "a = 1\n", "lid": "b = 2\n"})
+    proj.abs(e.source_spec).write_text(json.dumps(spec))
+    seen, marks = {}, []
+    monkeypatch.setattr(ops, "_run", lambda *a, **k: {})
+    monkeypatch.setattr(ops, "_base_job", lambda *a, **k: {})
+    monkeypatch.setattr(ops, "_preview_cfg", lambda *a, **k: {})
+    monkeypatch.setattr(ops, "_entry", lambda p, aid: e)
+    monkeypatch.setattr(ops, "_commit", lambda p, **k: seen.update(k) or {"revision": 2})
+    monkeypatch.setattr(Project, "mark_revision", lambda self, *a, **k: marks.append((a, k)))
+    ops.model_revise(proj, "stub", edits=[{"find": "b = 2", "replace": "b = 3"}], part="lid", note="n")
+    assert seen["spec"]["parts"] == {"base": "a = 1\n", "lid": "b = 3\n"}
+    assert "b = 3" in seen["spec"]["script"] and "a = 1" in seen["spec"]["script"]
+    assert marks == [(("stub", 2), {"patch": True, "edits": 1, "part": "lid", "parts": ["base", "lid"]})]
+    with pytest.raises(KilnError, match="has parts"):
+        ops.model_revise(proj, "stub", "x = 1")
+
+
+@needs_blender
+def test_parts_model_patch_one_part_and_isolated_preview(proj):
+    r = ops.model_create(proj, asset_id="chest", parts=PARTS, category="prop", seed=3)
+    assert r["check"]["issues"] == 0 or r["check"]["ok"] is not None
+    assert set(r["model_parts"]) == {"base", "lid"}
+    assert proj.get("chest").revisions[-1].get("parts") == ["base", "lid"]
+    r2 = ops.model_revise(proj, "chest", part="lid", note="wider lid",
+                          edits=[{"find": "0.92, 0.57", "replace": "1.0, 0.6"}])
+    spec = ops._spec(proj, proj.get("chest"))
+    assert spec["parts"]["base"] == PARTS["base"] and "1.0, 0.6" in spec["parts"]["lid"]
+    assert r2["check"]["dimensions_m"][0] == pytest.approx(1.0, abs=0.01)
+    assert proj.get("chest").revisions[-1]["part"] == "lid"
+    r3 = ops.model_preview(proj, "chest", only_parts=["base"], size=96)
+    assert r3["check_ok"] is None and set(r3["model_parts"]) == {"base", "lid"}
+    with pytest.raises(KilnError, match="only_parts"):
+        ops.model_preview(proj, "chest", only_parts=["nope"])

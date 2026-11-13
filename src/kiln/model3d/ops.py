@@ -12,8 +12,11 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont
 
+from .. import style as style_mod
 from ..project import AssetEntry, Project
-from ..util import KilnError, atomic_write_bytes, validate_name, write_json
+from ..util import KilnError, atomic_write_bytes, revise_source, validate_name, write_json
+from .. import review as review_mod
+from ..review import Review
 from . import blender
 
 MAPS = ("base_color", "normal", "roughness", "ao")
@@ -32,6 +35,7 @@ def _seed(seed):
 
 def _entry(p: Project, asset_id: str) -> AssetEntry:
     e = p.get(asset_id)
+    p.adopt_asset_style(e)
     if e.type != "model" or not e.master.endswith(".blend"):
         raise KilnError(f"{asset_id!r} is not a Blender-built model (type {e.type}, master "
                         f"{Path(e.master).name}).")
@@ -44,13 +48,20 @@ def _spec(p: Project, e: AssetEntry) -> dict:
 
 def _base_job(p: Project, category: str, seed: int) -> dict:
     st = _style(p)
-    return {"seed": seed, "category": category, "palette": st["palette"]["colors"],
-            "style3d": st["3d"], "up_axis": st["3d"].get("up_axis", "Y")}
+    t3 = style_mod.style_3d(st)
+    return {"seed": seed, "category": category, "palette": style_mod.palette_3d(st),
+            "style3d": t3, "up_axis": t3.get("up_axis", "Y")}
 
 
-def _preview_cfg(textured_engine="eevee", size=256):
+def _preview_cfg(textured_engine="eevee", size=256, rv: Review | None = None):
     if textured_engine not in ("eevee", "cycles", "workbench"):
         raise KilnError("textured_engine must be eevee, cycles or workbench.")
+    if rv is not None and rv.custom:  # only the requested views and modes, no animation strips
+        cfg = {"modes": list(rv.modes), "textured_engine": textured_engine, "size": rv.render_px,
+               "views": [[a, e] for a, e, _ in rv.views], "max_actions": 0}
+        if rv.part:
+            cfg["only_parts"] = [rv.part]
+        return cfg
     if not 64 <= int(size) <= 1024:
         raise KilnError("size must be 64..1024.")
     return {"modes": ["solid", "wireframe", "textured"], "textured_engine": textured_engine,
@@ -95,20 +106,38 @@ def review_sheet(job_dir: Path, res: dict, title: str) -> bytes:
     return contact_sheet(job_dir, res, title, tile=104, modes=modes)
 
 
+def review_images(job_dir: Path, res: dict, title: str, rv: Review) -> tuple[bytes, bytes | None]:
+    """(image to store as the preview, image to return inline or None). Without a custom review:
+    the full sheet is stored and the small textured one returned (as ever)."""
+    if not rv.custom:
+        return (contact_sheet(job_dir, res, title),
+                review_sheet(job_dir, res, title) if rv.image else None)
+    if rv.in_app:
+        first = next(iter(res["preview"]["frames"].values()))[0]
+        with Image.open(job_dir / first) as im:
+            im = im.convert("RGBA").resize((rv.display_px,) * 2, Image.Resampling.LANCZOS)
+        bg = Image.new("RGBA", im.size, (92, 94, 102, 255))
+        buf = io.BytesIO()
+        Image.alpha_composite(bg, im).convert("RGB").save(buf, format="PNG", optimize=True)
+        data = buf.getvalue()
+    else:
+        data = contact_sheet(job_dir, res, title, tile=rv.tile, modes=list(rv.modes),
+                             labels=[v[2] for v in rv.views])
+    return data, data if rv.image else None
+
+
 def contact_sheet(job_dir: Path, res: dict, title: str, tile: int = 160,
-                  modes: list[str] | None = None) -> bytes:
+                  modes: list[str] | None = None, labels: list[str] | None = None) -> bytes:
     pv = res["preview"]
     chk = res.get("check") or {}
     rows = [(m, [job_dir / f for f in pv["frames"][m]]) for m in pv["frames"]
             if modes is None or m in modes]
     anims = [(f"anim: {name}", [(job_dir / f, fr) for f, fr in files])
              for name, files in pv.get("animation", {}).items()]
-    labels = ["front", "front-right", "right", "back-right", "back", "back-left", "left",
-              "front-left", "top"]
-    pad, lab_w, head = 6, 90, 74
-    cols = 9
-    W = lab_w + cols * (tile + pad) + pad
-    H = head + (len(rows) + len(anims)) * (tile + pad + 14) + pad
+    labels = labels or [v[2] for v in review_mod.DEFAULT_VIEWS]
+    pad, lab_w, head = review_mod.PAD, review_mod.LABEL_W, review_mod.HEAD
+    cols = max(len(f) for _, f in rows + anims)
+    W, H = review_mod.sheet_dims(cols, len(rows) + len(anims), tile)
     sheet = Image.new("RGB", (W, H), (44, 44, 52))
     d = ImageDraw.Draw(sheet)
     d.text((pad, 4), title, fill=(240, 240, 240), font=_font(14))
@@ -191,14 +220,20 @@ def _ops_job(p: Project, job: dict, job_dir: Path, ops: list[dict]) -> None:
             job["rig"] = {k: v for k, v in op.items() if k != "op"}
 
 
+def _check_closeup(rv: Review | None, known) -> None:
+    if rv is not None and rv.part and rv.part not in known:
+        raise KilnError(f"closeup_part must be one of {list(known)}; got {rv.part!r}.")
+
+
 def _run(p: Project, job: dict, job_dir: Path, worker: dict | None = None) -> dict:
     write_json(job_dir / "job.json", job)
     return blender.run_job(p, job_dir, worker)
 
 
 def _commit(p: Project, *, asset_id: str, res: dict, job_dir: Path, spec: dict, meta: dict,
-            overwrite: bool, note: str, seed: int, keep_parts: dict[str, bytes] | None = None
-            ) -> dict[str, Any]:
+            overwrite: bool, note: str, seed: int, keep_parts: dict[str, bytes] | None = None,
+            rv: Review | None = None) -> dict[str, Any]:
+    rv = rv or Review()
     out = job_dir / "out"
     glb = (out / "model.glb").read_bytes()
     parts = dict(keep_parts or {})
@@ -208,7 +243,7 @@ def _commit(p: Project, *, asset_id: str, res: dict, job_dir: Path, spec: dict, 
             parts[fn] = (out / fn).read_bytes()
     for lv in (res.get("lod") or {}).get("levels", []):
         parts[lv["file"]] = (out / lv["file"]).read_bytes()
-    sheet = contact_sheet(job_dir, res, f"{asset_id}  ({note})")
+    sheet, inline = review_images(job_dir, res, f"{asset_id}  ({note})", rv)
     chk = res.get("check", {})
     gi = glb_info(glb)
     dims = {"tris": chk.get("tris"), "budget": chk.get("budget"),
@@ -224,10 +259,13 @@ def _commit(p: Project, *, asset_id: str, res: dict, job_dir: Path, spec: dict, 
     return {"asset_id": e.id, "revision": e.current_revision, "master": e.master,
             "glb": f"{p.rel(p.parts_dir('model', e.id))}/{e.id}.glb", "preview": e.preview,
             "check": _brief_check(chk), "glb_info": _brief_glb(gi),
+            "model_parts": res.get("model_parts"),
             "render_times": _times(res, timings), "worker": res.get("worker"),
-            "_png": review_sheet(job_dir, res, f"{asset_id}  ({note})"),
-            "full_sheet": "the preview file has solid, wireframe and textured rows; open it only "
-                          "when the textured views aren't enough",
+            "est_image_tokens": review_mod.png_tokens(inline) if inline else 0,
+            **({"_png": inline} if inline else {}),
+            **({} if rv.custom else {
+                "full_sheet": "the preview file has solid, wireframe and textured rows; open it "
+                              "only when the textured views aren't enough"}),
             **({"warnings_run": res["warnings"]} if res.get("warnings") else {}),
             **({"log": res["log"]} if res.get("log") else {})}
 
@@ -261,54 +299,149 @@ def _meta(e: AssetEntry) -> dict:
                 license=e.license, notes=e.notes)
 
 
+# ---- parts ---------------------------------------------------------------------------------------
+
+def _check_parts(parts: Any) -> dict[str, str]:
+    if not isinstance(parts, dict) or not parts:
+        raise KilnError("parts must be a non-empty mapping of part name -> script section.")
+    for name, src in parts.items():
+        validate_name(name, "part name")
+        if not isinstance(src, str) or not src.strip():
+            raise KilnError(f"Part {name!r} must be non-empty bpy Python source.")
+    return dict(parts)
+
+
+def build_script(parts: dict[str, str]) -> str:
+    """Concatenate the sections, in order, into one script; each runs inside kiln3d part(name)
+    (one shared namespace, so later parts can use earlier parts' variables and helpers)."""
+    return "\n".join(f"k.begin_part({n!r})\n{src.rstrip()}\nk.end_part()\n"
+                      for n, src in parts.items())
+
+
+def spec_parts(spec: dict) -> dict[str, str]:
+    """name -> source; a single-source model is one part named 'main'."""
+    return dict(spec["parts"]) if spec.get("parts") else {"main": spec["script"]}
+
+
+def _spec_with_parts(spec: dict, parts: dict[str, str]) -> dict:
+    """Stored spec for `parts`; a plain single-source model stays plain."""
+    if set(parts) == {"main"} and not spec.get("parts"):
+        return {**spec, "script": parts["main"]}
+    return {**spec, "parts": parts, "script": build_script(parts)}
+
+
+def _revise_parts(spec: dict, script, edits, part, add_part, remove_part
+                  ) -> tuple[dict[str, str], dict[str, Any]]:
+    if sum(x is not None for x in (part, add_part, remove_part)) != 1:
+        raise KilnError("Pass exactly one of part, add_part, remove_part.")
+    cur = spec_parts(spec)
+    info: dict[str, Any] = {}
+    if part is not None:
+        if part not in cur:
+            raise KilnError(f"No part {part!r}; parts: {list(cur)}.")
+        src, patch = revise_source(cur[part], script, edits)
+        _check_parts({part: src})
+        info = {**(patch or {}), "part": part}
+        return {**cur, part: src}, info
+    if edits is not None:
+        raise KilnError("add_part/remove_part do not take edits.")
+    if add_part is not None:
+        validate_name(add_part, "part name")
+        if add_part in cur:
+            raise KilnError(f"Part {add_part!r} already exists; use part={add_part!r} to revise it.")
+        _check_parts({add_part: script})
+        return {**cur, add_part: script}, {"part_added": add_part}
+    if script is not None:
+        raise KilnError("remove_part does not take script.")
+    if remove_part not in cur:
+        raise KilnError(f"No part {remove_part!r}; parts: {list(cur)}.")
+    if len(cur) == 1:
+        raise KilnError("Cannot remove the only part.")
+    return {k: v for k, v in cur.items() if k != remove_part}, {"part_removed": remove_part}
+
+
 # ---- tools ---------------------------------------------------------------------------------------
 
-def model_create(p: Project, *, asset_id: str, script: str, seed: int | None = None,
+def model_create(p: Project, *, asset_id: str, script: str | None = None, seed: int | None = None,
                  tags: list[str] | None = None, category: str = "prop", description: str = "",
-                 overwrite: bool = False, textured_engine: str = "eevee") -> dict[str, Any]:
+                 overwrite: bool = False, textured_engine: str = "eevee",
+                 parts: dict[str, str] | None = None, rv: Review | None = None) -> dict[str, Any]:
     validate_name(asset_id, "asset id")
-    budgets = _style(p)["3d"].get("poly_budgets", {})
+    budgets = style_mod.poly_budgets(_style(p))
     if category not in budgets:
         raise KilnError(f"category must be one of the style.json poly budgets: {sorted(budgets)}.")
-    if not isinstance(script, str) or not script.strip():
-        raise KilnError("script must be bpy Python source.")
+    if parts is not None:
+        if script is not None:
+            raise KilnError("Pass either script or parts, not both.")
+        parts = _check_parts(parts)
+        script = build_script(parts)
+    elif not isinstance(script, str) or not script.strip():
+        raise KilnError("script must be bpy Python source (or pass parts).")
+    else:
+        parts = {"main": script}
     if not overwrite and asset_id in p.load_manifest()["assets"]:
         raise KilnError(f"Asset {asset_id!r} already exists; use model_revise or overwrite=true.")
     seed = _seed(seed)
+    _check_closeup(rv, parts)
     job_dir = blender.new_job_dir()
     try:
-        (job_dir / "model_script.py").write_text(script)
+        (job_dir / "model_script.py").write_text(build_script(parts))
         job = {**_base_job(p, category, seed), "mode": "build", "script": "model_script.py",
-               "save": True, "check": True, "preview": _preview_cfg(textured_engine)}
+               "save": True, "check": True, "preview": _preview_cfg(textured_engine, rv=rv)}
         res = _run(p, job, job_dir)
         spec = {"kind": "model", "script": script, "seed": seed, "category": category,
                 "ops": [], "note": "initial"}
-        return _commit(p, asset_id=asset_id, res=res, job_dir=job_dir, spec=spec,
-                       meta=dict(tags=tags, category=category, description=description),
-                       overwrite=overwrite, note="initial", seed=seed)
+        if set(parts) != {"main"}:
+            spec["parts"] = parts
+        out = _commit(p, asset_id=asset_id, res=res, job_dir=job_dir, spec=spec,
+                      meta=dict(tags=tags, category=category, description=description),
+                      overwrite=overwrite, note="initial", seed=seed, rv=rv)
+        if spec.get("parts"):
+            p.mark_revision(asset_id, out["revision"], parts=list(parts))
+        return out
     finally:
         shutil.rmtree(job_dir, ignore_errors=True)
 
 
-def model_revise(p: Project, asset_id: str, script: str, note: str = "",
-                 textured_engine: str = "eevee", worker: str = "auto") -> dict[str, Any]:
+def model_revise(p: Project, asset_id: str, script: str | None = None, note: str = "",
+                 textured_engine: str = "eevee", worker: str = "auto",
+                 edits: list | None = None, part: str | None = None, add_part: str | None = None,
+                 remove_part: str | None = None, rv: Review | None = None) -> dict[str, Any]:
     """New script; previously applied bakes/rigs/LODs are re-applied on top, in order. A replayed
-    bake is the slow part, so those revisions go to a render worker when one is enabled."""
+    bake is the slow part, so those revisions go to a render worker when one is enabled.
+    part / add_part / remove_part change one named part (script/edits apply to that part only)."""
     e = _entry(p, asset_id)
     spec = _spec(p, e)
+    marks: dict[str, Any] = {}
+    if part is None and add_part is None and remove_part is None:
+        if spec.get("parts"):
+            raise KilnError(f"This model has parts {list(spec['parts'])}: pass part, add_part or "
+                            "remove_part.")
+        script, patch = revise_source(spec.get("script"), script, edits)
+        new_spec = {**spec, "script": script, "note": note}
+        marks = patch or {}
+    else:
+        new_parts, marks = _revise_parts(spec, script, edits, part, add_part, remove_part)
+        new_spec = {**_spec_with_parts(spec, new_parts), "note": note}
+        if new_spec.get("parts"):
+            marks = {**marks, "parts": list(new_parts)}
+        script = new_spec["script"]
+    parts_run = new_spec.get("parts") or {"main": script}
+    _check_closeup(rv, parts_run)
     w = (blender.pick_worker(p, worker, "final")
          if any(o.get("op") == "bake" for o in spec.get("ops", [])) else None)
     job_dir = blender.new_job_dir()
     try:
-        (job_dir / "model_script.py").write_text(script)
+        (job_dir / "model_script.py").write_text(build_script(parts_run))
         job = {**_base_job(p, spec["category"], spec["seed"]), "mode": "build",
                "script": "model_script.py", "save": True, "check": True,
-               "preview": _preview_cfg(textured_engine)}
+               "preview": _preview_cfg(textured_engine, rv=rv)}
         _ops_job(p, job, job_dir, spec.get("ops", []))
         res = _run(p, job, job_dir, w)
-        new_spec = {**spec, "script": script, "note": note}
         out = _commit(p, asset_id=e.id, res=res, job_dir=job_dir, spec=new_spec, meta=_meta(e),
-                      overwrite=True, note=note or "revised", seed=spec["seed"])
+                      overwrite=True, note=note or "revised", seed=spec["seed"], rv=rv)
+        if marks:
+            p.mark_revision(e.id, out["revision"], **marks)
         if spec.get("ops"):
             out["replayed_ops"] = job.get("ops")
         return out
@@ -317,48 +450,70 @@ def model_revise(p: Project, asset_id: str, script: str, note: str = "",
 
 
 def _derived(p: Project, asset_id: str, op: dict, note: str, keep=lambda n: False,
-             textured_engine="eevee", worker: str | None = None) -> dict[str, Any]:
+             textured_engine="eevee", worker: str | None = None, rv: Review | None = None
+             ) -> dict[str, Any]:
     e = _entry(p, asset_id)
     spec = _spec(p, e)
+    _check_closeup(rv, spec_parts(spec))
     w = blender.pick_worker(p, worker, "final") if worker else None
     job_dir = blender.new_job_dir()
     try:
         shutil.copy2(p.abs(e.master), job_dir / "input.blend")
         job = {**_base_job(p, spec["category"], spec["seed"]), "mode": "open",
                "blend_in": "input.blend", "save": True, "check": True,
-               "preview": _preview_cfg(textured_engine)}
+               "preview": _preview_cfg(textured_engine, rv=rv)}
         _ops_job(p, job, job_dir, [op])
         res = _run(p, job, job_dir, w)
         new_spec = {**spec, "ops": spec.get("ops", []) + [op], "note": note}
         return _commit(p, asset_id=e.id, res=res, job_dir=job_dir, spec=new_spec, meta=_meta(e),
                        overwrite=True, note=note, seed=spec["seed"],
-                       keep_parts=_parts_bytes(p, e, keep))
+                       keep_parts=_parts_bytes(p, e, keep), rv=rv)
     finally:
         shutil.rmtree(job_dir, ignore_errors=True)
 
 
 def model_preview(p: Project, asset_id: str, textured_engine: str = "eevee", size: int = 256,
-                  worker: str = "auto") -> dict[str, Any]:
+                  worker: str = "auto", only_parts: list[str] | None = None,
+                  rv: Review | None = None) -> dict[str, Any]:
+    """only_parts: render just those named parts (isolated); the stored preview is left alone.
+    A custom review (rv) is saved as previews/<id>.review.png and the stored preview is kept."""
+    rv = rv or Review()
     e = _entry(p, asset_id)
     spec = _spec(p, e)
+    if only_parts is not None:
+        known = spec_parts(spec)
+        bad = [n for n in only_parts if n not in known]
+        if bad or not only_parts:
+            raise KilnError(f"only_parts must be a non-empty subset of {list(known)}; got {only_parts}.")
+    _check_closeup(rv, spec_parts(spec))
     w = blender.pick_worker(p, worker, "final") if textured_engine == "cycles" else (
         blender.pick_worker(p, worker, "preview") if worker not in ("auto", None) else None)
     job_dir = blender.new_job_dir()
     try:
         shutil.copy2(p.abs(e.master), job_dir / "input.blend")
         job = {**_base_job(p, spec["category"], spec["seed"]), "mode": "open",
-               "blend_in": "input.blend", "check": True,
-               "preview": _preview_cfg(textured_engine, size)}
+               "blend_in": "input.blend", "check": only_parts is None,
+               "preview": _preview_cfg(textured_engine, size, rv)}
+        if only_parts is not None:
+            job["only_parts"] = list(only_parts)
+        tag = f"{textured_engine}" + (f", only {','.join(only_parts)}" if only_parts else "")
         res = _run(p, job, job_dir, w)
-        sheet = contact_sheet(job_dir, res, f"{asset_id}  r{e.current_revision:03d}  "
-                                            f"({textured_engine})")
-        atomic_write_bytes(p.abs(e.preview), sheet)
-        entries = blender.log_renders(p, asset_id, res, f"preview:{textured_engine}")
-        return {"asset_id": e.id, "revision": e.current_revision, "preview": e.preview,
+        title = f"{asset_id}  r{e.current_revision:03d}  ({rv.preset or tag})" if rv.custom else (
+            f"{asset_id}  r{e.current_revision:03d}  ({tag})")
+        saved, inline = review_images(job_dir, res, title, rv)
+        shown = e.preview
+        if rv.custom:
+            shown = f"previews/{e.id}.review.png"
+            atomic_write_bytes(p.abs(shown), saved)
+        elif only_parts is None:
+            atomic_write_bytes(p.abs(e.preview), saved)
+        entries = blender.log_renders(p, asset_id, res, f"preview:{tag}")
+        return {"asset_id": e.id, "revision": e.current_revision, "preview": shown,
                 "render_times": _times(res, entries), "worker": res.get("worker"),
                 "check_ok": res.get("check", {}).get("ok"),
-                "_png": review_sheet(job_dir, res, f"{asset_id}  r{e.current_revision:03d}  "
-                                                   f"({textured_engine})"),
+                "model_parts": res.get("model_parts"),
+                "est_image_tokens": review_mod.png_tokens(inline) if inline else 0,
+                **({"_png": inline} if inline else {}),
                 **({"warnings_run": res["warnings"]} if res.get("warnings") else {})}
     finally:
         shutil.rmtree(job_dir, ignore_errors=True)
@@ -386,8 +541,8 @@ def model_check(p: Project, asset_id: str) -> dict[str, Any]:
 
 
 def texture_bake(p: Project, asset_id: str, maps: list[str] | None = None, size: int = 512,
-                 inputs: dict | None = None, samples: int = 32, worker: str = "auto"
-                 ) -> dict[str, Any]:
+                 inputs: dict | None = None, samples: int = 32, worker: str = "auto",
+                 rv: Review | None = None) -> dict[str, Any]:
     maps = list(maps or MAPS)
     bad = [m for m in maps if m not in MAPS]
     if bad:
@@ -401,16 +556,17 @@ def texture_bake(p: Project, asset_id: str, maps: list[str] | None = None, size:
                             "'scale': 1, 'pixelated': true, 'tint': true}}")
     op = {"op": "bake", "maps": maps, "size": size, "inputs": inputs, "samples": samples}
     return _derived(p, asset_id, op, f"baked {', '.join(maps)} @ {size}",
-                    keep=lambda n: n.startswith("lod_"), worker=worker)
+                    keep=lambda n: n.startswith("lod_"), worker=worker, rv=rv)
 
 
-def lod_generate(p: Project, asset_id: str, levels: list[float] | None = None) -> dict[str, Any]:
+def lod_generate(p: Project, asset_id: str, levels: list[float] | None = None,
+                 rv: Review | None = None) -> dict[str, Any]:
     levels = levels or [0.5, 0.25]
     if not all(isinstance(r, (int, float)) and 0.01 <= r < 1 for r in levels):
         raise KilnError("levels are decimation ratios in (0, 1), e.g. [0.5, 0.25].")
     op = {"op": "lod", "levels": [float(r) for r in levels]}
     res = _derived(p, asset_id, op, f"LODs {levels}",
-                   keep=lambda n: not n.startswith("lod_") and not n.endswith(".glb"))
+                   keep=lambda n: not n.startswith("lod_") and not n.endswith(".glb"), rv=rv)
     lods = p.get(asset_id).dimensions.get("lods") or []
     res["lods"] = lods
     tris0 = res["check"].get("tris") or 0
@@ -422,7 +578,7 @@ def lod_generate(p: Project, asset_id: str, levels: list[float] | None = None) -
 
 def rig_basic(p: Project, asset_id: str, type: str, animations: list[str] | None = None,
               part: str | None = None, open_degrees: float = 105,
-              hinge_side: str = "back") -> dict[str, Any]:
+              hinge_side: str = "back", rv: Review | None = None) -> dict[str, Any]:
     if type not in RIG_TYPES:
         raise KilnError(f"type must be one of {list(RIG_TYPES)}.")
     e = _entry(p, asset_id)
@@ -432,4 +588,4 @@ def rig_basic(p: Project, asset_id: str, type: str, animations: list[str] | None
     op = {"op": "rig", "type": type, "animations": animations, "part": part,
           "open_degrees": open_degrees, "hinge_side": hinge_side}
     return _derived(p, asset_id, op, f"rig {type}",
-                    keep=lambda n: not n.endswith(".glb") or n.startswith("lod_"))
+                    keep=lambda n: not n.endswith(".glb") or n.startswith("lod_"), rv=rv)

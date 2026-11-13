@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageDraw
 
+from .. import style as style_mod
 from ..project import Project
 from ..util import KilnError, atomic_write_bytes, now_iso, validate_name, write_json
 from .library import Library, _font, _png
@@ -134,7 +135,7 @@ def _import_audio(p, rec, src, asset_id, a_type, spec, meta, overwrite):
     from ..audio import analyze, dsp
     from ..audio import master as am
 
-    style_audio = p.load_style()["audio"]
+    style_audio = style_mod.audio_style(p.load_style())
     sr = int(style_audio.get("sample_rate", 44100))
     x, sr_in = sf.read(str(src), dtype="float64", always_2d=True)
     x = dsp.resample(x, sr_in, sr)

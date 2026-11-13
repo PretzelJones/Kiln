@@ -22,7 +22,9 @@ background_create, palette_check, compare); sound (sfx_create, sfx_revise, sfx_v
 music_render, sample_import, sample_process); 3D (model_create, model_revise, model_preview, model_check, texture_bake, \
 lod_generate, rig_basic, video_render); records (animation_register, video_register); free assets (library_find, \
 library_use and related); delivery (export, export_profiles, asset_pull); management (asset_list, asset_info, \
-asset_revert, asset_delete, project_status, credits_export).""",
+asset_revert, asset_delete, project_status, credits_export); styles (style_list, style_create; create tools take an \
+optional `style`, else the project default applies). 3D review images are cheap to tune: `review` \
+rough | detail | closeup | in_app, or `image: false` for none (see model_preview).""",
     "limits": """Kiln cannot hear, so sound is judged from measurements and Sean must audition it. Art is drawn from code or \
 converted from a reference, so a real reference image gives much better results than text. Rigs are simple (spin, \
 hinge, biped, static). Kiln stays inside its own project: network, containers and system packages belong to the \

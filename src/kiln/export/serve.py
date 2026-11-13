@@ -3,11 +3,12 @@
 Two ways to run it (both need the token from <project>/.kiln/serve_token):
 - Inside the normal stdio MCP server: the first asset_pull starts a background HTTP file server.
 - `kiln-pull-server`: a standalone server for other machines. It speaks MCP over HTTP at /mcp
-  with only read-only tools (asset_pull, export_report, export_profiles, asset_find, kiln_help), so another machine's
+  with only read-only tools (asset_pull, export_report, export_profiles, asset_find, project_list, kiln_help), so another machine's
   Claude Code can call asset_pull, and it serves the files. No tool that writes files or runs
   code is reachable over the network.
 
-Routes: GET /health (no token), GET /files/<profile>/<path>, GET /pull?profile=&since=.
+Routes: GET /health (no token), GET /files/<profile>/<path>, GET /pull?profile=&since=. Both
+accept &project=<name> (default: the default project; the default project's token guards all).
 Auth: `Authorization: Bearer <token>` or `?token=<token>`. Files are read-only and confined to
 exports/<profile>/.
 """
@@ -26,7 +27,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from ..project import Project
+from ..project import Project, resolve_project
 from ..util import KilnError
 from . import exporter
 
@@ -78,7 +79,15 @@ def check_token(p: Project, header: str | None, query_token: str | None) -> bool
     return bool(got) and hmac.compare_digest(got.encode(), want.encode())
 
 
-def resolve_file(p: Project, profile: str, rel: str) -> Path | None:
+def for_project(p: Project, name: str | None) -> Project:
+    """The project to read: `name`, or p (the default, whose token guards everything) when omitted."""
+    if not name or name == p.root.name:
+        return p
+    return Project(resolve_project(name), p.styles_dir)
+
+
+def resolve_file(p: Project, profile: str, rel: str, project: str | None = None) -> Path | None:
+    p = for_project(p, project)
     exporter.load_profile(p, profile)
     root = (p.root / "exports" / profile).resolve()
     f = (root / urllib.parse.unquote(rel)).resolve()
@@ -87,17 +96,21 @@ def resolve_file(p: Project, profile: str, rel: str) -> Path | None:
     return f
 
 
-def pull_payload(p: Project, profile: str, since: str | None, base: str) -> dict:
-    files = exporter.pull_list(p, profile, since)
+def pull_payload(p: Project, profile: str, since: str | None, base: str,
+                 project: str | None = None) -> dict:
+    """p: the default project (its token guards the server); project: name of the one to read."""
     tok = token(p)
+    p = for_project(p, project)
+    files = exporter.pull_list(p, profile, since)
     hosts = public_hosts()
     out = []
+    suffix = f"&project={urllib.parse.quote(project)}" if project else ""
     for f in files:
         q = urllib.parse.quote(f["target"])
-        out.append({**f, "url": f"{base}/files/{profile}/{q}?token={tok}"})
+        out.append({**f, "url": f"{base}/files/{profile}/{q}?token={tok}{suffix}"})
     prof = exporter.load_profile(p, profile)
     return {
-        "profile": profile, "project_root": prof.get("project_root"), "since": since,
+        "profile": profile, "kiln_project": project or None, "project_root": prof.get("project_root"), "since": since,
         "count": len(out), "files": out,
         "server": base, "alternate_hosts": [f"http://{h}:{port()}" for h in hosts],
         "record_file": prof.get("record_file", f".kiln/pulled_{profile}.json"),
@@ -135,11 +148,12 @@ class _Handler(BaseHTTPRequestHandler):
                 prof = (qs.get("profile") or [""])[0]
                 since = (qs.get("since") or [None])[0]
                 base = f"http://{self.headers.get('Host') or public_hosts()[0]}"
-                return self._send(200, json.dumps(pull_payload(p, prof, since, base)).encode())
+                proj = (qs.get("project") or [None])[0]
+                return self._send(200, json.dumps(pull_payload(p, prof, since, base, proj)).encode())
             if u.path.startswith("/files/"):
                 _, _, rest = u.path.partition("/files/")
                 profile, _, rel = rest.partition("/")
-                f = resolve_file(p, profile, rel)
+                f = resolve_file(p, profile, rel, (qs.get("project") or [None])[0])
                 if f is None:
                     return self._send(404, b'{"error": "not found"}')
                 return self._send(200, f.read_bytes(), "application/octet-stream")
@@ -208,32 +222,47 @@ def run_pull_server() -> None:
                     "then download each file with curl into its target path and verify sha256.")
 
     @mcp.tool()
-    def asset_pull(profile: str, since: str | None = None) -> dict:
+    def asset_pull(profile: str, since: str | None = None, project: str | None = None) -> dict:
         """Exported files for a profile (godot, unity, ios_native, generic) with download URLs,
         sha256 checksums and target paths inside the game project. since: ISO time; only files
-        exported after it."""
-        return pull_payload(p, profile, since, base)
+        exported after it. project: Kiln project name (project_list); default = the default one."""
+        return pull_payload(p, profile, since, base, project)
 
     @mcp.tool()
-    def export_report(profile: str) -> str:
+    def export_report(profile: str, project: str | None = None) -> str:
         """The latest export report for a profile, including assets still marked needs_review."""
-        f = p.root / "exports" / profile / exporter.REPORT_MD
+        f = for_project(p, project).root / "exports" / profile / exporter.REPORT_MD
         return f.read_text() if f.is_file() else f"No export report for {profile!r} yet."
 
     @mcp.tool()
-    def export_profiles() -> list:
+    def export_profiles(project: str | None = None) -> list:
         """Available export profiles."""
-        return exporter.list_profiles(p)
+        return exporter.list_profiles(for_project(p, project))
 
     @mcp.tool()
-    def asset_find(query: str = "", type: str = "") -> str:
+    def project_list() -> list:
+        """Kiln projects (pass the name as `project` to the other tools). One line each:
+        name | default | assets."""
+        from ..project import project_dirs
+
+        rows = []
+        for nm, d in project_dirs().items():
+            try:
+                n = len(json.loads((d / "assets.json").read_text()).get("assets", {}))
+            except (OSError, ValueError):
+                continue
+            rows.append(f"{nm} | {'default' if d == p.root else ''} | {n} assets")
+        return rows
+
+    @mcp.tool()
+    def asset_find(query: str = "", type: str = "", project: str | None = None) -> str:
         """Search Kiln's asset library (read-only). One line per asset: id | type | revision | tags |
         description | needs_review. query matches the id, tags and description (all words);
         type filters (sprite, tile, background, sfx, music, sample, model, animation, video).
         Check this before asking Kiln to make anything."""
         words = query.lower().split()
         rows = []
-        for aid, e in sorted(p.load_manifest()["assets"].items()):
+        for aid, e in sorted(for_project(p, project).load_manifest()["assets"].items()):
             hay = " ".join([aid, e.get("description", ""), " ".join(e.get("tags", []))]).lower()
             if type and e["type"] != type or not all(w in hay for w in words):
                 continue
@@ -254,7 +283,8 @@ def run_pull_server() -> None:
 
     @mcp.custom_route("/files/{profile}/{path:path}", methods=["GET"])
     async def files(request):
-        f = resolve_file(p, request.path_params["profile"], request.path_params["path"])
+        f = resolve_file(p, request.path_params["profile"], request.path_params["path"],
+                         request.query_params.get("project"))
         if f is None:
             return JSONResponse({"error": "not found"}, status_code=404)
         return Response(f.read_bytes(), media_type="application/octet-stream")
@@ -263,7 +293,8 @@ def run_pull_server() -> None:
     async def pull(request):
         try:
             return JSONResponse(pull_payload(p, request.query_params.get("profile", ""),
-                                             request.query_params.get("since"), base))
+                                             request.query_params.get("since"), base,
+                                             request.query_params.get("project")))
         except KilnError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
 

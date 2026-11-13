@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 import soundfile as sf
 
+from .. import style as style_mod
 from ..project import AssetEntry, Project
 from ..util import KilnError, atomic_write_bytes, validate_name
 from . import analyze, dsp, master, synth
@@ -48,7 +49,7 @@ def _check_url(url: str) -> str:
 
 
 def _sr(p: Project) -> int:
-    return int(p.load_style()["audio"].get("sample_rate", 44100))
+    return int(style_mod.audio_style(p.load_style())["sample_rate"])
 
 
 def _pcm16(x: np.ndarray) -> np.ndarray:
@@ -245,7 +246,7 @@ def apply_chain(p: Project, x: np.ndarray, sr: int, chain: list, seed: int = 0,
 
 def _finish(p: Project, x: np.ndarray, sr: int, do_master: bool) -> tuple[np.ndarray, dict]:
     if do_master:
-        return master.master(x, sr, p.load_style()["audio"], {})
+        return master.master(x, sr, style_mod.audio_style(p.load_style()), {})
     peak = float(np.max(np.abs(x)))
     if peak > 0.999:  # never write a clipped WAV
         x = x * (0.999 / peak)

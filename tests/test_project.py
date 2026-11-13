@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from kiln import project as pj
 from kiln.project import FOLDERS, Project
 from kiln.util import CollisionError, KilnError, NameError_, NotFoundError
 
@@ -45,8 +46,9 @@ def test_init_creates_layout(proj: Project):
     m = manifest(proj)
     assert m["project"] == "test_game" and m["assets"] == {}
     style = proj.load_style()
-    assert style["pixel_scale"] == 2
-    assert style["palette"]["name"] == "db16" and len(style["palette"]["colors"]) == 16
+    assert style["version"] == 2 and style["kind"] == "pixel"
+    assert style["pixel"]["pixel_scale"] == 2
+    assert style["pixel"]["palette"]["name"] == "db16" and len(style["pixel"]["palette"]["colors"]) == 16
     assert style["3d"]["units"] == "meters" and "poly_budgets" in style["3d"]
     assert "loudness_target_lufs" in style["audio"]
 
@@ -59,7 +61,7 @@ def test_init_refuses_existing(proj: Project):
 def test_init_custom_palette(tmp_path):
     p = Project(tmp_path)
     p.init("g", 1, ["#FF0000", "#00ff00"])
-    assert p.load_style()["palette"] == {"name": "custom", "colors": ["#ff0000", "#00ff00"]}
+    assert p.load_style()["pixel"]["palette"] == {"name": "custom", "colors": ["#ff0000", "#00ff00"]}
 
 
 @pytest.mark.parametrize("bad", ["nope", "#fff", ""])
@@ -410,3 +412,62 @@ def test_delete_reports_variations(proj: Project):
                            master=b"m", master_ext=".png", preview=b"p", preview_ext=".png")
     assert proj.delete("base")["variations_left_behind"] == ["base_v01"]
     assert proj.status()["missing_files"] == []
+
+
+def test_project_resolution_and_shared_styles(tmp_path, monkeypatch):
+    monkeypatch.setenv("KILN_ROOT", str(tmp_path / "main"))
+    monkeypatch.delenv("KILN_PROJECTS", raising=False)
+    monkeypatch.delenv("KILN_STYLES_ROOT", raising=False)
+    Project(tmp_path / "main").init("big_game", 1, "pico8")
+    Project(tmp_path / "other").init("other", 1, "pico8")
+    (tmp_path / "junk").mkdir()  # not a project
+    assert set(pj.project_dirs()) == {"main", "other"}
+    assert pj.resolve_project(None) == (tmp_path / "main").resolve()
+    assert pj.resolve_project("other") == (tmp_path / "other").resolve()
+    assert pj.resolve_project("big_game") == (tmp_path / "main").resolve()  # manifest name of default
+    with pytest.raises(NotFoundError, match="main, other"):
+        pj.resolve_project("../etc")
+    # explicit projects root
+    monkeypatch.setenv("KILN_PROJECTS", str(tmp_path / "elsewhere"))
+    Project(tmp_path / "elsewhere" / "third").init("third", 1, "pico8")
+    assert set(pj.project_dirs()) == {"main", "third"}
+    # one shared styles library: the default project's styles/
+    a, b = Project.named(None), Project.named("third")
+    assert a.styles_dir == b.styles_dir == (tmp_path / "main" / "styles").resolve() or \
+        a.styles_dir == b.styles_dir == tmp_path.resolve() / "main" / "styles"
+    b.set_default_style("pixel_db16")
+    assert b._default_style() == "pixel_db16" and b.load_style()["name"] == "pixel_db16"
+    with pytest.raises(NotFoundError):
+        b.set_default_style("missing")
+    monkeypatch.setenv("KILN_STYLES_ROOT", str(tmp_path / "shared"))
+    assert Project.named("third").styles_dir == (tmp_path / "shared").resolve()
+
+
+def test_pull_payload_selects_project(tmp_path, monkeypatch):
+    from kiln.export import serve
+    monkeypatch.setenv("KILN_ROOT", str(tmp_path / "main"))
+    monkeypatch.delenv("KILN_PROJECTS", raising=False)
+    d, o = Project(tmp_path / "main"), Project(tmp_path / "other")
+    d.init("main", 1, "pico8")
+    o.init("other", 1, "pico8")
+    import io
+
+    from PIL import Image
+
+    from kiln.export import exporter
+    buf = io.BytesIO(); Image.new("RGBA", (4, 4), (255, 0, 0, 255)).save(buf, "PNG")
+    o.commit_generation(asset_id="blob", type="sprite", spec={}, master=buf.getvalue(), master_ext=".png",
+                        preview=buf.getvalue(), preview_ext=".png", dimensions={"width": 4, "height": 4, "frames": 1})
+    exporter.export(o, "generic", asset_ids=["blob"])
+    rel = next(x["target"] for x in exporter.pull_list(o, "generic"))
+    assert serve.for_project(d, None) is d and serve.for_project(d, "main") is d
+    assert serve.for_project(d, "other").root == o.root
+    assert serve.resolve_file(d, "generic", rel) is None
+    assert serve.resolve_file(d, "generic", rel, "other") == (o.root / "exports/generic" / rel).resolve()
+    tok = serve.token(d)
+    pl = serve.pull_payload(d, "generic", None, "http://h:1", "other")
+    assert pl["kiln_project"] == "other" and pl["files"][0]["url"].endswith(f"?token={tok}&project=other")
+    assert not (o.root / ".kiln" / "serve_token").exists()
+    with pytest.raises(NotFoundError, match="other"):
+        serve.pull_payload(d, "generic", None, "http://h:1", "nope")
+    assert tok

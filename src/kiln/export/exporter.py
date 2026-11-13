@@ -25,6 +25,7 @@ import numpy as np
 import soundfile as sf
 from PIL import Image
 
+from .. import style as style_mod
 from ..project import AssetEntry, Project
 from ..util import KilnError, atomic_write_bytes, now_iso, read_json, validate_name, write_json
 
@@ -482,8 +483,8 @@ def _model_files(p: Project, e: AssetEntry, prof: dict, notes: list[str]) -> dic
             st = p.load_style()
             write_json(job_dir / "job.json", {
                 "mode": "open", "blend_in": "input.blend", "seed": e.seed or 0,
-                "palette": st["palette"]["colors"], "style3d": st["3d"],
-                "up_axis": st["3d"].get("up_axis", "Y"),
+                "palette": style_mod.palette_3d(st), "style3d": style_mod.style_3d(st),
+                "up_axis": style_mod.style_3d(st).get("up_axis", "Y"),
                 "export": {f: f"model.{f}" for f in need_blender}})
             res = blender.run_job(p, job_dir)
             for f in need_blender:

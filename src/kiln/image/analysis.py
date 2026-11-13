@@ -7,6 +7,7 @@ from typing import Any
 
 from PIL import Image
 
+from .. import style as style_mod
 from .render import parse_color
 
 SAMPLE = 12  # max coordinates reported per issue
@@ -30,9 +31,9 @@ def palette_check(frames: list[Image.Image], style: dict[str, Any], tiling: bool
                   ) -> dict[str, Any]:
     """tiling=True (tilesets): the image border is a seam, not a silhouette edge, and opaque
     pixels touching it are expected."""
-    pal = [parse_color(c)[:3] for c in style["palette"]["colors"]]
+    pal = [parse_color(c)[:3] for c in style_mod.pixel_palette_colors(style)]
     pal_set = set(pal)
-    outline = style.get("outline", {})
+    outline = style_mod.outline_rules(style)
     darkest = min(pal, key=_lum)
     oc = outline.get("color", "darkest_palette")
     outline_rgb = darkest if oc == "darkest_palette" else parse_color(oc)[:3]
@@ -106,7 +107,7 @@ def palette_check(frames: list[Image.Image], style: dict[str, Any], tiling: bool
     return {
         "ok": not issues,
         "issues": issues,
-        "palette": style["palette"]["name"],
+        "palette": style_mod.pixel_palette(style)["name"],
         "colors_used": len(colors_used),
         "off_palette": off_list,
         "off_palette_colors": len(off),

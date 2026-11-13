@@ -11,8 +11,9 @@ from typing import Any
 
 from PIL import Image
 
+from .. import style as style_mod
 from ..project import AssetEntry, Project
-from ..util import KilnError, NotFoundError, validate_name, write_json, atomic_write_bytes
+from ..util import KilnError, NotFoundError, validate_name, write_json, atomic_write_bytes, revise_source
 from . import analysis, preview
 from .render import (
     FORMATS, Rendered, check_dims, from_strip, png_bytes, render, render_grid, render_svg,
@@ -55,6 +56,7 @@ def load_frames(p: Project, e: AssetEntry) -> tuple[list[Image.Image], list[int]
 
 def _image_entry(p: Project, asset_id: str) -> AssetEntry:
     e = p.get(asset_id)
+    p.adopt_asset_style(e)
     if e.type not in ("sprite", "ui", "tile", "background"):
         raise KilnError(f"{asset_id!r} is a {e.type}, not an image asset.")
     return e
@@ -65,7 +67,7 @@ def _seed(seed: int | None) -> int:
 
 
 def _palette(p: Project) -> list[str]:
-    return p.load_style()["palette"]["colors"]
+    return style_mod.pixel_palette_colors(p.load_style())
 
 
 # ---- previews ----------------------------------------------------------------------
@@ -80,8 +82,8 @@ def _extra_paths(asset_id: str) -> dict[str, str]:
 
 def build_previews(p: Project, asset_id: str, type: str, frames: list[Image.Image],
                    durations: list[int], labels: list[str],
-                   bg_layers: list[tuple[str, Image.Image, float]] | None = None
-                   ) -> tuple[bytes, dict[str, str]]:
+                   bg_layers: list[tuple[str, Image.Image, float]] | None = None,
+                   display_px: int = 128) -> tuple[bytes, dict[str, str]]:
     """Main preview PNG bytes (goes through commit) + derived extras written directly."""
     extras: dict[str, str] = {}
     xp = _extra_paths(asset_id)
@@ -97,7 +99,10 @@ def build_previews(p: Project, asset_id: str, type: str, frames: list[Image.Imag
                            preview.parallax_gif([(im, f) for _, im, f in bg_layers]))
         extras["parallax_gif"] = xp["parallax_gif"]
     else:
-        sheet = preview.preview_sheet(frames, asset_id)
+        if style_mod.is_smooth_style(p.load_style()):
+            sheet = preview.smooth_sheet(frames, asset_id, display_px)
+        else:
+            sheet = preview.preview_sheet(frames, asset_id)
         if len(frames) > 1:
             atomic_write_bytes(p.abs(xp["gif"]), preview.animated_gif(frames, durations))
             atomic_write_bytes(p.abs(xp["strip"]), png_bytes(preview.frame_strip(frames)))
@@ -112,14 +117,21 @@ def _bg_layers_from_entry(p: Project, e: AssetEntry) -> list[tuple[str, Image.Im
     return out
 
 
-def sprite_preview(p: Project, asset_id: str) -> dict[str, Any]:
+def sprite_preview(p: Project, asset_id: str, display_px: int | None = None,
+                   image: bool = True) -> dict[str, Any]:
+    if display_px is not None and not 16 <= display_px <= 1024:
+        raise KilnError("display_px must be 16..1024.")
     e = _image_entry(p, asset_id)
     frames, durs, labels = load_frames(p, e)
     bg = _bg_layers_from_entry(p, e) if e.type == "background" else None
-    data, extras = build_previews(p, e.id, e.type, frames, durs, labels, bg)
+    data, extras = build_previews(p, e.id, e.type, frames, durs, labels, bg, display_px or 128)
     atomic_write_bytes(p.abs(e.preview), data)
-    return {"asset_id": e.id, "revision": e.current_revision, "preview": e.preview,
-            **extras, "_png": data}
+    out = {"asset_id": e.id, "revision": e.current_revision, "preview": e.preview, **extras}
+    if image:
+        out["_png"] = data
+    else:
+        out["est_image_tokens"] = 0
+    return out
 
 
 # ---- sprite create / revise ----------------------------------------------------------
@@ -167,11 +179,24 @@ def sprite_create(p: Project, *, asset_id: str, format: str, source: Any,
                           overwrite=overwrite, meta=meta, note="initial")
 
 
-def sprite_revise(p: Project, asset_id: str, source: Any, note: str = "") -> dict[str, Any]:
+def sprite_revise(p: Project, asset_id: str, source: Any = None, note: str = "",
+                  edits: Any = None) -> dict[str, Any]:
     """New revision of any image asset, same kind/format/size as its current spec."""
     e = _image_entry(p, asset_id)
     spec = json.loads(p.abs(e.source_spec).read_text())
     kind = spec.get("kind")
+    stored = {"sprite": "source", "tileset": "tiles", "background": "layers"}.get(kind)
+    patch = None
+    if stored:
+        source, patch = revise_source(spec.get(stored), source, edits)
+    out = _revise_image(p, e, spec, kind, source, note)
+    if patch:
+        p.mark_revision(e.id, out["revision"], **patch)
+    return out
+
+
+def _revise_image(p: Project, e: AssetEntry, spec: dict, kind: str, source: Any, note: str
+                  ) -> dict[str, Any]:
     meta = dict(tags=e.tags, category=e.category, description=e.description,
                 license=e.license, notes=e.notes)
     if kind == "sprite":

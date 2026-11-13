@@ -46,13 +46,14 @@ def test_tools_registered():
         "library_index", "library_find", "library_use", "credits_export", "model_create",
         "model_revise", "model_preview", "model_check", "texture_bake", "lod_generate",
         "rig_basic", "render_times", "export", "asset_pull", "export_profiles",
+        "style_list", "style_create", "project_list", "project_set_style",
     }
 
 
 def test_init_list_info_revert_flow(root):
     r = call("project_init", {"name": "demo", "pixel_scale": 3, "default_palette": "gameboy"})
     assert not r.is_error
-    assert payload(r)["style"]["pixel_scale"] == 3
+    assert payload(r)["style"]["pixel"]["pixel_scale"] == 3
 
     p = Project(root)
     for i in (1, 2):
@@ -167,3 +168,116 @@ def test_kiln_help_topics_are_short_and_known():
     for t in ("overview", "requests", "tools", "limits"):
         assert 20 < len(h.get(t).split()) < 200, t
     assert "Unknown topic" in h.get("nope") and h.get("") == h.get("overview")
+
+
+# ---- shared styles ----------------------------------------------------------------------
+
+GRID = {"palette": {"k": "#140c1c", "w": "#deeed6"}, "rows": ["kw", "wk"]}
+OTHER = {"pixel": {"palette": {"name": "custom", "colors": ["#000000", "#ffffff"]}, "pixel_scale": 2,
+                   "outline": {"enabled": False}, "light_direction": "top"}}
+
+
+def test_style_list_seed_create_and_overwrite(root, monkeypatch):
+    monkeypatch.setenv("KILN_STYLES_ROOT", str(root.parent / "styles"))
+    rows = payload(call("style_list"))["styles"]
+    assert [r["name"] for r in rows] == ["pixel_db16"] and rows[0]["description"]
+    assert rows[0]["kinds"] == ["pixel", "3d", "audio"]
+    r = call("style_create", {"name": "mono", "guide": "Two colors.", "settings": OTHER,
+                              "review": ["Only black and white."]})
+    assert not r.is_error and payload(r)["kind"] == "pixel"
+    one = payload(call("style_list", {"name": "mono"}))["styles"][0]
+    assert one["guide"].startswith("Two colors") and one["review"] == ["Only black and white."]
+    again = call("style_create", {"name": "mono", "guide": "x", "settings": OTHER, "review": ["r"]})
+    assert again.is_error and "overwrite" in again.content[0].text
+    ok = call("style_create", {"name": "mono", "guide": "x", "settings": OTHER, "review": ["r"],
+                               "overwrite": True})
+    assert payload(ok)["overwritten"] is True
+    bad = call("style_create", {"name": "bad", "guide": "w " * 300, "settings": OTHER, "review": ["r"]})
+    assert bad.is_error and "words" in bad.content[0].text
+    bad = call("style_create", {"name": "bad", "guide": "x", "settings": {"pixel": {}}, "review": ["r"]})
+    assert bad.is_error
+    bad = call("style_create", {"name": "bad", "guide": "x", "settings": OTHER, "review": []})
+    assert bad.is_error
+
+
+def test_style_resolution_request_over_default_over_own(root, monkeypatch):
+    monkeypatch.setenv("KILN_STYLES_ROOT", str(root.parent / "styles"))
+    call("style_create", {"name": "mono", "guide": "Two colors.", "settings": OTHER, "review": ["r"]})
+    # project with its own style.json and no named style: behaves as before, records its own name
+    call("project_init", {"name": "legacy", "default_palette": "gameboy"})
+    r = call("sprite_create", {"asset_id": "a", "format": "grid", "source": GRID})
+    assert not r.is_error
+    assert Project(root).get("a").style == "legacy"
+    assert Project(root).get("a").revisions[-1]["style"] == "legacy"
+    # request override
+    bw = {"palette": {"k": "#000000", "w": "#ffffff"}, "rows": ["kw", "wk"]}
+    assert not call("sprite_create", {"asset_id": "b", "format": "grid", "source": bw,
+                                      "style": "mono"}).is_error
+    assert Project(root).get("b").style == "mono"
+    assert Project(root).get("a").style == "legacy"  # untouched
+    r = call("sprite_create", {"asset_id": "b", "format": "grid", "source": GRID, "style": "nope"})
+    assert r.is_error and "Available" in r.content[0].text and "pixel_db16" in r.content[0].text
+
+
+def test_style_named_project_default_and_asset_style_sticks(root, monkeypatch):
+    monkeypatch.setenv("KILN_STYLES_ROOT", str(root.parent / "styles"))
+    call("style_create", {"name": "mono", "guide": "Two colors.", "settings": OTHER, "review": ["r"]})
+    bw = {"palette": {"k": "#000000", "w": "#ffffff"}, "rows": ["kw", "wk"]}
+    r = call("project_init", {"name": "named", "style": "mono"})
+    assert not r.is_error and not (root / "style.json").exists()
+    assert payload(call("project_status"))["default_style"] == "mono"
+    assert call("sprite_create", {"asset_id": "a", "format": "grid", "source": bw}).is_error is False
+    assert Project(root).get("a").style == "mono"
+    # request style beats the project default and is recorded
+    call("sprite_create", {"asset_id": "b", "format": "grid", "source": GRID, "style": "pixel_db16"})
+    assert Project(root).get("b").style == "pixel_db16"
+    # revising and checking use the asset's own style, not the project default
+    assert not call("sprite_revise", {"asset_id": "b", "source": GRID, "note": "same"}).is_error
+    assert Project(root).get("b").style == "pixel_db16"
+    chk = payload(call("palette_check", {"asset_id": "b"}))
+    assert not [i for i in chk["issues"] if "palette" in i.lower()], chk  # db16 colors, not mono
+
+
+def test_style_unresolved_asks(root, monkeypatch):
+    monkeypatch.setenv("KILN_STYLES_ROOT", str(root.parent / "styles"))
+    call("style_create", {"name": "mono", "guide": "Two colors.", "settings": OTHER, "review": ["r"]})
+    call("project_init", {"name": "named", "style": "mono"})
+    import shutil
+    shutil.rmtree(root.parent / "styles" / "mono")  # the project default disappears
+    r = call("sprite_create", {"asset_id": "a", "format": "grid", "source": GRID})
+    assert r.is_error and "name one" in r.content[0].text.lower() and "pixel_db16" in r.content[0].text
+    assert not call("sprite_create", {"asset_id": "a", "format": "grid", "source": GRID,
+                                      "style": "pixel_db16"}).is_error
+    assert Project(root).get("a").style == "pixel_db16"
+
+
+def test_project_param_list_init_set_style(root, monkeypatch):
+    monkeypatch.setenv("KILN_STYLES_ROOT", str(root.parent / "styles"))
+    monkeypatch.delenv("KILN_PROJECTS", raising=False)
+    assert not call("project_init", {"name": "main_game"}).is_error  # default KILN_ROOT as before
+    assert (root / "assets.json").is_file()
+    assert call("project_init", {"name": "main_game"}).is_error  # still refuses to overwrite
+    r = call("project_init", {"name": "side_game", "style": "pixel_db16"})  # new folder beside it
+    assert not r.is_error and (root.parent / "side_game" / "assets.json").is_file()
+    assert not call("project_init", {"name": "x", "project": "third"}).is_error
+    rows = {x["name"]: x for x in payload(call("project_list"))["projects"]}
+    assert set(rows) == {"proj", "side_game", "third"}
+    assert rows["proj"]["default"] and rows["proj"]["project"] == "main_game"
+    assert rows["side_game"]["default_style"] == "pixel_db16" and not rows["side_game"]["default"]
+    # omitted project = default; named project is isolated
+    Project(root).commit_generation(asset_id="coin", type="sprite", spec={}, master=b"m", master_ext=".png",
+                                    preview=b"p", preview_ext=".png")
+    assert payload(call("asset_list"))["count"] == 1
+    assert payload(call("asset_list", {"project": "proj"}))["count"] == 1
+    assert payload(call("asset_list", {"project": "side_game"}))["count"] == 0
+    assert payload(call("project_status", {"project": "main_game"}))["project"] == "main_game"  # manifest name
+    bad = call("asset_list", {"project": "nope"})
+    assert bad.is_error and "side_game" in bad.content[0].text and "proj" in bad.content[0].text
+    # styles are shared; set_style validates against the library
+    assert payload(call("style_list", {"project": "third"}))["styles"]
+    assert not call("project_set_style", {"project": "third", "style": "pixel_db16"}).is_error
+    assert Project(root.parent / "third")._default_style() == "pixel_db16"
+    bad = call("project_set_style", {"project": "third", "style": "no_such"})
+    assert bad.is_error and "pixel_db16" in bad.content[0].text
+    assert Project(root.parent / "third")._default_style() == "pixel_db16"
+    assert call("project_set_style", {"project": "nope", "style": "pixel_db16"}).is_error

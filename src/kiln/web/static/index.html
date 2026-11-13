@@ -120,6 +120,8 @@ async function load() {
   const r = await fetch("/api/assets"); state.data = await r.json();
   const p = $("#proj"); state.data.projects.forEach(x => p.add(new Option(x, x)));
   p.style.display = state.data.projects.length > 1 ? "" : "none";
+  const want = new URLSearchParams(location.search).get("project");
+  if (want && state.data.projects.includes(want)) { state.project = want; p.value = want; }
   render();
 }
 function visible() {
@@ -194,7 +196,11 @@ document.addEventListener("click", e => {
 });
 document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.classList.contains("card")) openDetail(e.target.dataset.p, e.target.dataset.id); });
 $("#q").addEventListener("input", e => { state.q = e.target.value; render(); });
-$("#proj").addEventListener("change", e => { state.project = e.target.value; state.tags.clear(); render(); });
+$("#proj").addEventListener("change", e => {
+  state.project = e.target.value; state.tags.clear(); render();
+  const u = new URL(location.href); state.project ? u.searchParams.set("project", state.project) : u.searchParams.delete("project");
+  history.replaceState(null, "", u);
+});
 
 let mvLoaded = false;
 function loadModelViewer() {

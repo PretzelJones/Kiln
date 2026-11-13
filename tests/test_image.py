@@ -232,7 +232,7 @@ def test_palette_check_finds_problems(proj):
 
 def test_palette_check_selective_outline(proj):
     style = json.loads(proj.style_path.read_text())
-    style["outline"]["selective"] = True
+    style["pixel"]["outline"]["selective"] = True
     proj.style_path.write_text(json.dumps(style))
     # edge is dark red (#7e2553) around bright red: passes sel-out
     src = {"palette": {"d": "#7e2553", "r": R},

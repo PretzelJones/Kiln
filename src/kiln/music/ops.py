@@ -7,6 +7,7 @@ from typing import Any
 
 import numpy as np
 
+from .. import style as style_mod
 from ..audio import analyze
 from ..audio import master as amaster
 from ..project import AssetEntry, Project
@@ -18,11 +19,12 @@ DEFAULT_MUSIC_LUFS = -20.0
 
 
 def _sr(p: Project) -> int:
-    return int(p.load_style()["audio"].get("sample_rate", 44100))
+    return int(style_mod.audio_style(p.load_style())["sample_rate"])
 
 
 def _music_entry(p: Project, asset_id: str) -> AssetEntry:
     e = p.get(asset_id)
+    p.adopt_asset_style(e)
     if e.type != "music":
         raise KilnError(f"{asset_id!r} is a {e.type}, not music.")
     return e
@@ -94,7 +96,7 @@ def music_compose(p: Project, asset_id: str, spec: Any, tags: list[str] | None =
 # ---- render ----------------------------------------------------------------------------------
 
 def _target(p: Project, e: AssetEntry) -> tuple[float, float]:
-    audio = p.load_style()["audio"]
+    audio = style_mod.audio_style(p.load_style())
     spec = json.loads(p.abs(e.source_spec).read_text())
     t = spec.get("spec", {}).get("loudness_lufs")
     target = float(t if t is not None else audio.get("music_loudness_target_lufs",

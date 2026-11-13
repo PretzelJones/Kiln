@@ -13,6 +13,7 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageDraw
 
+from .. import style as style_mod
 from ..project import Project
 from ..util import KilnError
 from . import ops
@@ -100,9 +101,9 @@ def sprite_from_image(p: Project, *, asset_id: str, image: str, width: int, heig
     if align not in ("bottom", "center"):
         raise KilnError("align must be 'bottom' or 'center'.")
     style = p.load_style()
-    colors = style["palette"]["colors"]
+    colors = style_mod.pixel_palette_colors(style)
     pal = np.array([parse_color(c)[:3] for c in colors], dtype=np.uint8)
-    ol = style.get("outline", {})
+    ol = style_mod.outline_rules(style)
     want_outline = (ol.get("enabled", False) if outline is None else outline)
     ol_idx = int(np.argmin(pal.astype(int) @ np.array([299, 587, 114])))  # darkest palette color
 

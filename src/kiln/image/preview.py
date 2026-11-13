@@ -79,6 +79,39 @@ def preview_sheet(frames: list[Image.Image], title: str = "") -> Image.Image:
     return sheet
 
 
+def smooth_sheet(frames: list[Image.Image], title: str = "", display_px: int = 128,
+                 max_side: int = 1024) -> Image.Image:
+    """Non-pixel art: each frame at full size (smooth downscale only above max_side) on a
+    checkerboard, and a row at in-app size (long side display_px) on light."""
+    def fit(im: Image.Image, side: int) -> Image.Image:
+        k = side / max(im.size)
+        if k >= 1:
+            return im
+        return im.resize((max(1, round(im.width * k)), max(1, round(im.height * k))),
+                         Image.Resampling.LANCZOS)
+    big = [fit(f, max_side) for f in frames]
+    small = [fit(f, display_px) if max(f.size) > display_px else f for f in frames]
+    pad, head = 8, 22
+    W = pad + sum(b.width + pad for b in big)
+    row2 = max(s.height for s in small)
+    H = head + max(b.height for b in big) + pad + row2 + 2 * pad + 14
+    sheet = Image.new("RGBA", (max(W, pad + sum(s.width + pad for s in small)), H), SHEET_BG)
+    d = ImageDraw.Draw(sheet)
+    w, h = frames[0].size
+    d.text((pad, 4), f"{title}  {w}x{h}  smooth  {len(frames)} frame(s)", fill=LABEL, font=_font(12))
+    x = pad
+    for b in big:
+        sheet.paste(on_bg(b, "checker", 12), (x, head))
+        x += b.width + pad
+    y = head + max(b.height for b in big) + pad
+    d.text((pad, y), f"in-app {display_px}px", fill=LABEL, font=_font(11))
+    x = pad
+    for s in small:
+        sheet.paste(on_bg(s, "light", 4), (x, y + 14))
+        x += s.width + pad
+    return sheet
+
+
 def frame_strip(frames: list[Image.Image]) -> Image.Image:
     w, h = frames[0].size
     s = scale_for(w, h)

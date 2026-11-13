@@ -25,6 +25,7 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from .. import style as style_mod
 from ..project import Project
 from ..util import KilnError, atomic_write_bytes, now_iso, read_json, validate_name, write_json
 from . import remote
@@ -422,7 +423,7 @@ class Library:
     # ---- index -----------------------------------------------------------------------------------
     def index(self) -> dict:
         style = self.p.load_style()
-        style_pal = {tuple(int(c[i:i + 2], 16) for i in (1, 3, 5)) for c in style["palette"]["colors"]}
+        style_pal = {tuple(int(c[i:i + 2], 16) for i in (1, 3, 5)) for c in style_mod.pixel_palette_colors(style)}
         old = self.load_index()
         files, packs, skipped = [], {}, []
         for d in self.pack_dirs():

@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 import soundfile as sf
 
+from .. import style as style_mod
 from ..project import AssetEntry, Project
 from ..util import KilnError, atomic_write_bytes, now_iso, validate_name
 from . import analyze, master, synth
@@ -23,7 +24,7 @@ TIME_KEYS_ADSR = ("attack", "decay", "release")
 
 
 def _sr(p: Project) -> int:
-    return int(p.load_style()["audio"].get("sample_rate", DEFAULT_SR))
+    return int(style_mod.audio_style(p.load_style()).get("sample_rate", DEFAULT_SR))
 
 
 def _seed(seed: int | None) -> int:
@@ -50,7 +51,7 @@ def _build(p: Project, recipe: dict, seed: int) -> tuple[np.ndarray, int, dict, 
     sr = _sr(p)
     norm = synth.validate(recipe)
     raw = synth.render(norm, seed, sr)
-    mastered, info = master.master(raw, sr, p.load_style()["audio"], norm.get("master", {}))
+    mastered, info = master.master(raw, sr, style_mod.audio_style(p.load_style()), norm.get("master", {}))
     pcm = master.to_pcm16(mastered, seed)
     if pcm.shape[1] == 1:
         pcm = pcm[:, 0]
@@ -81,6 +82,7 @@ def _commit(p: Project, *, asset_id: str, recipe: dict, preset: str | None, seed
 
 def _sfx_entry(p: Project, asset_id: str) -> AssetEntry:
     e = p.get(asset_id)
+    p.adopt_asset_style(e)
     if e.type != "sfx":
         raise KilnError(f"{asset_id!r} is a {e.type}, not an sfx.")
     return e

@@ -12,6 +12,7 @@ Blender (exported Y up to glTF), and UVs on every primitive.
 from __future__ import annotations
 
 import math
+from contextlib import contextmanager
 
 import bmesh
 import bpy
@@ -19,6 +20,7 @@ from mathutils import Matrix, Vector
 
 PALETTE: list[str] = []
 STYLE: dict = {}
+_cur: tuple | None = None  # (part name, session_uids of objects that existed before it)
 
 
 def _hex(c) -> tuple[float, float, float, float]:
@@ -198,3 +200,35 @@ def image_material(name: str, image_path: str, roughness: float = 0.8, pixelated
     tex.interpolation = "Closest" if pixelated else "Linear"
     nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
     return m
+
+
+# ---- parts: model specs hold named script sections; each runs inside part("name") --------------
+
+def begin_part(name: str) -> None:
+    """Start a part: objects created until end_part() get the custom property kiln_part=name."""
+    global _cur
+    if _cur is not None:
+        raise RuntimeError(f"part {name!r} started inside part {_cur[0]!r}")
+    _cur = (name, {o.session_uid for o in bpy.data.objects})
+
+
+def end_part() -> None:
+    global _cur
+    if _cur is None:
+        return
+    name, before = _cur
+    _cur = None
+    for o in bpy.data.objects:
+        if o.session_uid not in before:
+            o["kiln_part"] = name
+
+
+def current_part() -> str | None:
+    return _cur[0] if _cur else None
+
+
+@contextmanager
+def part(name: str):
+    begin_part(name)
+    yield
+    end_part()

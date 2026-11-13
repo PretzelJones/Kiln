@@ -178,3 +178,18 @@ def test_model_thumb_crops_textured_view(root, server):
     Image.new("RGB", (100, 100)).save(a.root / "previews/chest.png")  # unexpected layout
     ls_lib = ls.Library(root)
     assert ls_lib.model_thumb("game_a", "chest") is None
+
+
+def test_project_filter_and_extra_root(root, server, tmp_path):
+    s, body, _ = get(server + "/api/assets?project=game_b")
+    data = json.loads(body)
+    assert s == 200 and data["project"] == "game_b" and {a["id"] for a in data["assets"]} == {"boss"}
+    assert set(data["projects"]) == {"game_a", "game_b"}  # selector still lists all
+    s, body, _ = get(server + "/api/assets?project=nope")
+    assert s == 404 and "game_a" in json.loads(body)["projects"]
+    s, body, _ = get(server + "/api/assets")  # default = all, as before
+    assert json.loads(body)["project"] == "" and len(json.loads(body)["assets"]) > 1
+    c = Project(tmp_path / "more" / "game_c"); c.init("game_c", 1, "pico8")
+    lib = ls.Library(root / "game_a", extra=tmp_path / "more")
+    assert list(lib.projects()) == ["game_a", "game_c"]
+    assert [a["project"] for a in lib.listing("game_c")["assets"]] == []

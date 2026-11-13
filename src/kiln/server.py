@@ -11,6 +11,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from . import help as kiln_help_text
 from . import media
+from . import review as review_mod
+from . import style_lib
 from .audio import ops as sfx
 from .audio import samples as smp
 from .music import ops as mus
@@ -23,8 +25,8 @@ from .model3d import video as m3dvideo
 from .model3d import blender as m3d_blender
 from .export import exporter as kexport
 from .export import serve as kserve
-from .project import AssetEntry, Project
-from .util import KilnError
+from .project import AssetEntry, Project, project_dirs, projects_root, resolve_project
+from .util import KilnError, validate_name
 
 log = logging.getLogger("kiln")  # logging goes to stderr; stdout is the MCP wire
 
@@ -46,6 +48,10 @@ Revise at most 3 times, then report.
 - Save every animation you make as its own asset (animation_register), and every video you render \
 with video_register, linked to the models, animations, sounds and images it shows, so the library \
 page can show each of them in action.
+- Projects: project_list shows them; every tool takes an optional `project` (omitted = the default project). \
+project_init creates one; project_set_style sets its default style. Styles are shared by all projects.
+- Styles: style_list shows shared styles (guide + review criteria). Create tools take an optional `style`; \
+otherwise the project default applies. If none resolves, ask which style to use; never guess.
 - Only the user judges how sounds actually sound and gives final art-style approval. Decide everything else \
 yourself. New assets stay needs_review until the user approves them.
 - Keep token use low. Use your default model for all work, including 3D. Delegate to an Opus subagent \
@@ -69,8 +75,10 @@ FilterQuality.None; Godot nearest texture filter)."""
 mcp = MCPServer("kiln", instructions=KILN_INSTRUCTIONS)
 
 
-def _project() -> Project:
-    return Project()  # re-reads KILN_ROOT each call
+def _project(style: str | None = None, project: str | None = None) -> Project:
+    p = _wrap(Project.named, project)  # re-reads KILN_ROOT each call; None = the default project
+    _wrap(p.set_style, style)  # optional per-request style override (see style_list)
+    return p
 
 
 def _summary(e: AssetEntry) -> dict[str, Any]:
@@ -100,35 +108,80 @@ def kiln_help(topic: str = "overview") -> str:
 
 
 @mcp.tool()
-def project_init(name: str, pixel_scale: int = 1, default_palette: str | list[str] = "pico8") -> dict:
-    """Create a new Kiln project at KILN_ROOT: folder tree, style.json and an empty assets.json.
+def project_init(name: str, pixel_scale: int = 1, default_palette: str | list[str] = "pico8",
+                 sections: list[str] | None = None, kind: str | None = None,
+                 style: str | None = None, project: str | None = None) -> dict:
+    """Create a Kiln project: folder tree, style.json and an empty assets.json.
 
     name: lowercase_snake_case project name.
+    Where: the folder `project` (under the projects root) if given; else KILN_ROOT while it has no
+    project yet; else a new folder called `name` beside the other projects. Refuses to overwrite.
     pixel_scale: integer 1..64.
     default_palette: built-in name (pico8, db16, gameboy), comma-separated hex, or list of #rrggbb.
-    Refuses if a project already exists there.
+    sections: style sections to create, from pixel, painted_2d, 3d, audio (default pixel+3d+audio).
+    kind: optional label pixel | painted_2d | 3d | mixed (derived when omitted).
+    style: name of a shared style (style_list) to make the project default; the other style
+    options are then ignored and no project style.json is written.
     """
-    p = _project()
-    style = _wrap(p.init, name, pixel_scale, default_palette)
+    default = Project.named(None)
+    if project:
+        _wrap(validate_name, project, "project")
+        folder = project_dirs().get(project) or projects_root() / project
+    elif not (default.manifest_path.exists() or default.style_path.exists()):
+        folder = default.root
+    else:
+        _wrap(validate_name, name, "project name")
+        try:
+            folder = resolve_project(name)  # already exists: init refuses
+        except KilnError:
+            folder = projects_root() / name
+    p = Project(folder, default.styles_dir)
+    style = _wrap(p.init, name, pixel_scale, default_palette,
+                 tuple(sections) if sections else ("pixel", "3d", "audio"), kind, style)
     return {"root": str(p.root), "created": True, "style": style}
 
 
 @mcp.tool()
-def asset_list(filter: str = "") -> dict:
+def project_list() -> dict:
+    """Projects: name, project (manifest name), default flag, asset count, default style. Every
+    other tool takes an optional `project` name; omitted = the default project."""
+    default = Project.named(None).root
+    rows = []
+    for nm, d in project_dirs().items():
+        p = Project(d)
+        row = {"name": nm, "default": d == default, "initialized": p.is_initialized()}
+        if row["initialized"]:
+            m = _wrap(p.load_manifest)
+            row.update(project=m.get("project"), assets=len(m["assets"]),
+                       default_style=p._default_style() or None)
+        rows.append(row)
+    return {"projects": rows}
+
+
+@mcp.tool()
+def project_set_style(project: str, style: str) -> dict:
+    """Set a project's default style to a shared style (see style_list)."""
+    p = _project(project=project)
+    _wrap(p.set_default_style, style)
+    return {"project": project, "default_style": style}
+
+
+@mcp.tool()
+def asset_list(filter: str = "", project: str | None = None) -> dict:
     """List assets. filter: space-separated terms, all must match.
 
     key:value terms: type:sprite, category:enemy, tag:boss, license:cc0, needs_review:true.
     Bare words match id, description, category or tags. Empty filter lists everything.
     """
-    p = _project()
+    p = _project(project=project)
     entries = _wrap(p.list_assets, filter)
     return {"count": len(entries), "assets": [_summary(e) for e in entries]}
 
 
 @mcp.tool()
-def asset_info(asset_id: str) -> dict:
+def asset_info(asset_id: str, project: str | None = None) -> dict:
     """Full manifest entry for one asset, including every revision."""
-    p = _project()
+    p = _project(project=project)
     e = _wrap(p.get, asset_id)
     d = e.to_dict()
     d["files_present"] = {
@@ -140,12 +193,12 @@ def asset_info(asset_id: str) -> dict:
 
 
 @mcp.tool()
-def asset_revert(asset_id: str, revision: int | str) -> dict:
+def asset_revert(asset_id: str, revision: int | str, project: str | None = None) -> dict:
     """Restore an asset's live master, spec, preview and metadata from an earlier revision.
 
     revision: integer (3) or 'r003'. History is never deleted.
     """
-    p = _project()
+    p = _project(project=project)
     e = _wrap(p.revert, asset_id, revision)
     if e.type == "sfx":  # keep the derived OGG export in sync with the restored master
         _wrap(sfx.sfx_analyze, p, asset_id).pop("_png", None)
@@ -155,21 +208,21 @@ def asset_revert(asset_id: str, revision: int | str) -> dict:
 
 
 @mcp.tool()
-def asset_delete(asset_id: str, purge_history: bool = False) -> dict:
+def asset_delete(asset_id: str, purge_history: bool = False, project: str | None = None) -> dict:
     """Delete an asset: manifest entry, live master/spec/preview/parts and derived previews and
     exports. Its history is moved to history/_deleted/<id>_<timestamp>/ so it can be recovered,
     unless purge_history=true. Only delete when the user asked for it."""
-    return _wrap(_project().delete, asset_id, purge_history)
+    return _wrap(_project(project=project).delete, asset_id, purge_history)
 
 
 @mcp.tool()
-def project_status() -> dict:
+def project_status(project: str | None = None) -> dict:
     """Project root, asset counts by type, items needing review, integrity problems, style summary."""
-    return _wrap(_project().status)
+    return _wrap(_project(project=project).status)
 
 
 @mcp.tool()
-def review_apply(notes: str | dict) -> dict:
+def review_apply(notes: str | dict, project: str | None = None) -> dict:
     """Apply human review verdicts, e.g. the JSON from the audition page's 'Copy notes':
     {"coin": {"revision": 2, "verdict": "approve"|"redo", "text": "..."}, ...}.
     approve -> needs_review=false; redo -> stays needs_review with the note recorded for the next
@@ -184,7 +237,7 @@ def review_apply(notes: str | dict) -> dict:
             raise ToolError(f"notes is not valid JSON: {exc}") from exc
     if not isinstance(notes, dict):
         raise ToolError("notes must be an object keyed by asset id.")
-    p = _project()
+    p = _project(project=project)
     results = {}
     for aid, n in notes.items():
         if not isinstance(n, dict):
@@ -210,7 +263,34 @@ def review_apply(notes: str | dict) -> dict:
 
 def _with_image(res: dict) -> list:
     data = res.pop("_png", None)
+    if data:
+        res.setdefault("est_image_tokens", review_mod.png_tokens(data))
     return [res, Image(data=data, format="png")] if data else [res]
+
+
+def _review(review, views, render, tile, image, display_px, closeup_part):
+    return _wrap(review_mod.resolve, review, views, render, tile, image, display_px, closeup_part)
+
+
+@mcp.tool()
+def style_list(name: str = "", project: str | None = None) -> dict:
+    """Shared styles: name, one-line description, kind and sections ("kinds"). With a name, also its
+    guide.md and review criteria. Create tools take an optional `style`; otherwise the project's
+    default style applies."""
+    p = _wrap(Project.named, project)
+    rows = _wrap(style_lib.list_styles, p.styles_dir, name)
+    return {"styles": rows, "project_default": p._default_style() or None}
+
+
+@mcp.tool()
+def style_create(name: str, guide: str, settings: str | dict, review: list[str],
+                 overwrite: bool = False) -> dict:
+    """Add a shared style. name: lowercase_snake_case. guide: how art in this style looks (under 250
+    words, becomes guide.md). settings: style.json v2 sections, e.g. {"pixel": {"palette":
+    {"colors": [...]}, "pixel_scale": 1, "outline": {...}, "light_direction": "top_left"},
+    "audio": {...}, "3d": {...}} (pixel, painted_2d, 3d, audio; optional "kind"). review: 1-20
+    short criteria strings critics check. Refuses to replace an existing style unless overwrite=true."""
+    return _wrap(style_lib.create, Project.named(None).styles_dir, name, guide, settings, review, overwrite)
 
 
 @mcp.tool()
@@ -227,6 +307,8 @@ def sprite_create(
     category: str = "",
     description: str = "",
     overwrite: bool = False,
+    style: str | None = None,
+    project: str | None = None,
 ) -> dict:
     """Create a sprite (or ui element) from one of three formats. Writes master (horizontal
     frame strip PNG), source spec, preview sheet (+ GIF/strip if animated) and a manifest entry.
@@ -243,8 +325,9 @@ def sprite_create(
         new_canvas(). Define render(i) -> RGBA Image, or set result = Image | [Image].
     width/height are required for svg/pillow and checked for grid. Collisions are rejected unless
     overwrite=true (history is kept). After creating, view the preview PNG and run palette_check.
+    style: optional style name from style_list; default is the project's style.
     """
-    return _wrap(img.sprite_create, _project(), asset_id=asset_id, format=format, source=source,
+    return _wrap(img.sprite_create, _project(style, project), asset_id=asset_id, format=format, source=source,
                  width=width, height=height, frames=frames, seed=seed, tags=tags, type=type,
                  category=category, description=description, overwrite=overwrite)
 
@@ -265,6 +348,8 @@ def sprite_from_image(
     category: str = "",
     description: str = "",
     overwrite: bool = False,
+    style: str | None = None,
+    project: str | None = None,
 ) -> list:
     """Convert any picture into a clean pixel-art sprite in the project style: removes a plain
     background (or keeps the alpha channel), crops to the subject, downscales to width x height
@@ -273,8 +358,9 @@ def sprite_from_image(
     (for example library/inbox/snowman.png). background: auto | off | #rrggbb (the backdrop color
     to flood out from the edges; tolerance is the per-channel color distance). align: bottom |
     center. The result is an ordinary grid sprite, so sprite_revise can fix single pixels. Then
-    run the usual review loop: view the preview and palette_check."""
-    return _with_image(_wrap(convert.sprite_from_image, _project(), asset_id=asset_id, image=image,
+    run the usual review loop: view the preview and palette_check.
+    style: optional style name from style_list; default is the project's style."""
+    return _with_image(_wrap(convert.sprite_from_image, _project(style, project), asset_id=asset_id, image=image,
                              width=width, height=height, background=background, tolerance=tolerance,
                              align=align, alpha_threshold=alpha_threshold, outline=outline, tags=tags,
                              type=type, category=category, description=description,
@@ -282,34 +368,41 @@ def sprite_from_image(
 
 
 @mcp.tool()
-def sprite_revise(asset_id: str, source: str | dict | list, note: str = "") -> dict:
+def sprite_revise(asset_id: str, source: str | dict | list | None = None, note: str = "",
+                  project: str | None = None, edits: list[dict] | None = None) -> dict:
     """Add a new revision of an image asset (sprite, ui, tileset or background) from a new source
     in the same format and size as its current spec. note: what changed and why.
-    For tilesets source is the new `tiles`; for backgrounds the new `layers`."""
-    return _wrap(img.sprite_revise, _project(), asset_id, source, note)
+    For tilesets source is the new `tiles`; for backgrounds the new `layers`.
+    Pass exactly one of source (full replacement) or edits: [{find, replace, count?}] patching the
+    stored source (each find must match exactly count times, default 1; JSON sources are patched
+    as their indent=2 JSON text)."""
+    return _wrap(img.sprite_revise, _project(project=project), asset_id, source, note, edits)
 
 
 @mcp.tool()
-def sprite_preview(asset_id: str) -> list:
+def sprite_preview(asset_id: str, project: str | None = None, display_px: int | None = None,
+                   image: bool = True) -> list:
     """Regenerate and return the preview: frames at 8x nearest-neighbour on light, dark and
     checkerboard, plus a 1x/2x row; animated sprites also get previews/<id>.anim.gif and
     previews/<id>.strip.png. Tilesets show 3x3 repeats; backgrounds a composite + layers +
-    parallax GIF."""
-    return _with_image(_wrap(img.sprite_preview, _project(), asset_id))
+    parallax GIF. Non-pixel (painted_2d) styles: full size, smooth scaling, plus an in-app size
+    (display_px, default 128). image=false saves the preview but returns no image.
+    Results carry est_image_tokens = ceil(w*h/750)."""
+    return _with_image(_wrap(img.sprite_preview, _project(project=project), asset_id, display_px, image))
 
 
 @mcp.tool()
-def palette_check(asset_id: str) -> dict:
+def palette_check(asset_id: str, project: str | None = None) -> dict:
     """Check an image asset against style.json: off-palette colors (with nearest palette color),
     stray semi-transparent pixels, outline gaps on the silhouette edge, and border clipping."""
-    return _wrap(img.palette_check, _project(), asset_id)
+    return _wrap(img.palette_check, _project(project=project), asset_id)
 
 
 @mcp.tool()
-def compare(asset_ids: list[str]) -> list:
+def compare(asset_ids: list[str], project: str | None = None) -> list:
     """Side-by-side contact sheet (shared integer scale, bottom-aligned, dark + light + 1x) to
     judge style consistency across assets. Saved under previews/compare/."""
-    return _with_image(_wrap(img.compare, _project(), asset_ids))
+    return _with_image(_wrap(img.compare, _project(project=project), asset_ids))
 
 
 @mcp.tool()
@@ -322,12 +415,15 @@ def tileset_create(
     category: str = "",
     description: str = "",
     overwrite: bool = False,
+    style: str | None = None,
+    project: str | None = None,
 ) -> dict:
     """Create a tileset. tiles = {"palette": {...}, "columns": 4, "tiles": [
         {"name": "grass", "rows": [...]}, {"name": "water", "svg": "<svg...>"},
         {"name": "dirt", "script": "<pillow script>"}]}  (or just the list of tiles).
-    Master is the packed tileset PNG; preview shows every tile as a 3x3 repeat to expose seams."""
-    return _wrap(img.tileset_create, _project(), asset_id=asset_id, tile_size=tile_size,
+    Master is the packed tileset PNG; preview shows every tile as a 3x3 repeat to expose seams.
+    style: optional style name from style_list; default is the project's style."""
+    return _wrap(img.tileset_create, _project(style, project), asset_id=asset_id, tile_size=tile_size,
                  tiles=tiles, seed=seed, tags=tags, category=category,
                  description=description, overwrite=overwrite)
 
@@ -339,11 +435,12 @@ def spritesheet_export(
     layout: str = "pack",
     padding: int = 1,
     name: str | None = None,
+    project: str | None = None,
 ) -> dict:
     """Pack sprite/ui/tile frames into exports/<name>.png plus a JSON atlas (frames with x/y/w/h
     and duration, animations per asset, meta). Pass asset_ids OR tag.
     layout: row | column | grid | pack. padding: px between and around frames."""
-    return _wrap(img.spritesheet_export, _project(), asset_ids=asset_ids, tag=tag,
+    return _wrap(img.spritesheet_export, _project(project=project), asset_ids=asset_ids, tag=tag,
                  layout=layout, padding=padding, name=name)
 
 
@@ -358,12 +455,15 @@ def background_create(
     category: str = "",
     description: str = "",
     overwrite: bool = False,
+    style: str | None = None,
+    project: str | None = None,
 ) -> dict:
     """Create a parallax background. layers (back to front) = [{"name": "sky", "format":
     "svg"|"grid"|"pillow", "source": ..., "parallax": 0.1}, ...]. Each layer is exported as its
     own PNG under art/backgrounds/<id>.parts/; the master is the flattened composite. Preview
-    includes a parallax-scroll GIF."""
-    return _wrap(img.background_create, _project(), asset_id=asset_id, layers=layers,
+    includes a parallax-scroll GIF.
+    style: optional style name from style_list; default is the project's style."""
+    return _wrap(img.background_create, _project(style, project), asset_id=asset_id, layers=layers,
                  width=width, height=height, seed=seed, tags=tags, category=category,
                  description=description, overwrite=overwrite)
 
@@ -380,6 +480,8 @@ def sfx_create(
     category: str = "",
     description: str = "",
     overwrite: bool = False,
+    style: str | None = None,
+    project: str | None = None,
 ) -> dict:
     """Synthesize a sound effect from a JSON recipe OR a preset name (exactly one).
     Writes a 16-bit WAV master (audio/sfx/<id>.wav), an OGG export (exports/sfx/<id>.ogg), the
@@ -401,40 +503,41 @@ def sfx_create(
       {"type": "compressor", "threshold_db", "ratio", "attack", "release", "makeup_db"}],
      "master": {"normalize": true, "trim": true, "fade_ms": 5, "loudness_lufs": null,
                 "max_limit_db": 6}}  (raise max_limit_db for very transient sounds that land quiet)
-    Read a preset's recipe from its source spec (asset_info -> source_spec) to start revising."""
-    return _wrap(sfx.sfx_create, _project(), asset_id=asset_id, recipe=recipe, preset=preset,
+    Read a preset's recipe from its source spec (asset_info -> source_spec) to start revising.
+    style: optional style name from style_list; default is the project's style."""
+    return _wrap(sfx.sfx_create, _project(style, project), asset_id=asset_id, recipe=recipe, preset=preset,
                  seed=seed, tags=tags, category=category, description=description,
                  overwrite=overwrite)
 
 
 @mcp.tool()
-def sfx_revise(asset_id: str, recipe: str | dict, note: str = "") -> dict:
+def sfx_revise(asset_id: str, recipe: str | dict, note: str = "", project: str | None = None) -> dict:
     """New revision of an sfx from a full replacement recipe (same seed). note: what changed."""
-    return _wrap(sfx.sfx_revise, _project(), asset_id, recipe, note)
+    return _wrap(sfx.sfx_revise, _project(project=project), asset_id, recipe, note)
 
 
 @mcp.tool()
 def sfx_variations(asset_id: str, count: int = 4, pitch_semitones: float = 1.0,
-                   time_jitter: float = 0.08) -> dict:
+                   time_jitter: float = 0.08, project: str | None = None) -> dict:
     """Create `count` new assets <id>_v01.. with small random pitch (+-pitch_semitones) and timing
     (x 1+-time_jitter) changes and a different noise seed. Tagged 'variation'."""
-    return _wrap(sfx.sfx_variations, _project(), asset_id, count, pitch_semitones, time_jitter)
+    return _wrap(sfx.sfx_variations, _project(project=project), asset_id, count, pitch_semitones, time_jitter)
 
 
 @mcp.tool()
-def sfx_analyze(asset_id: str) -> list:
+def sfx_analyze(asset_id: str, project: str | None = None) -> list:
     """Waveform + spectrogram PNG and numbers for an sfx: duration, peak, true peak, RMS, LUFS,
     spectral centroid/rolloff, low-end ratio, clipping, clicks, endpoint amplitude, DC offset,
     plus warnings. Also refreshes the OGG export."""
-    res = _wrap(sfx.sfx_analyze, _project(), asset_id)
+    res = _wrap(sfx.sfx_analyze, _project(project=project), asset_id)
     return _with_image(res)
 
 
 @mcp.tool()
-def sfx_audition_page() -> dict:
+def sfx_audition_page(project: str | None = None) -> dict:
     """Write <project>/audition.html: every sound with play button, analysis image, verdict
     buttons and a notes box (saved in the browser; 'Copy notes' gives JSON to paste back)."""
-    return _wrap(sfx.sfx_audition_page, _project())
+    return _wrap(sfx.sfx_audition_page, _project(project=project))
 
 
 # ---- samples ---------------------------------------------------------------------------
@@ -448,13 +551,14 @@ def sample_import(
     tags: list[str] | None = None,
     description: str = "",
     overwrite: bool = False,
+    project: str | None = None,
 ) -> dict:
     """Import an audio file (wav/flac/ogg/aiff/mp3) as a 'sample' asset in audio/samples/.
     Only CC0 or public-domain material is accepted; the license (normalized to 'CC0-1.0' or
     'Public-Domain') and source_url are stored in the manifest. Anything else (CC-BY, NC,
     royalty-free EULAs) is rejected. The untouched original file is kept with the asset.
     asset_id defaults to the file name in snake_case. See docs/SAMPLES.md for sources."""
-    return _wrap(smp.sample_import, _project(), path=path, license=license,
+    return _wrap(smp.sample_import, _project(project=project), path=path, license=license,
                  source_url=source_url, asset_id=asset_id, tags=tags, description=description,
                  overwrite=overwrite)
 
@@ -467,6 +571,7 @@ def sample_process(
     output_type: str = "sfx",
     master: bool | None = None,
     note: str = "",
+    project: str | None = None,
 ) -> dict:
     """Process an imported sample. Always starts from the untouched original, so the chain is
     the full recipe. Without output_id: new revision of the sample (unmastered unless
@@ -483,7 +588,7 @@ def sample_process(
       "chain": [...]} |
     any sfx effect as an op: lowpass/highpass/bandpass (cutoff, cutoff_end, sweep_time, q),
     bitcrush, distortion, reverb, delay, compressor (same params as sfx recipes)."""
-    return _wrap(smp.sample_process, _project(), asset_id, chain, output_id, output_type,
+    return _wrap(smp.sample_process, _project(project=project), asset_id, chain, output_id, output_type,
                  master, note)
 
 
@@ -496,6 +601,8 @@ def music_compose(
     tags: list[str] | None = None,
     description: str = "",
     overwrite: bool = False,
+    style: str | None = None,
+    project: str | None = None,
 ) -> dict:
     """Write a MIDI score (audio/music/<id>.mid) from a composition spec and draw a piano roll
     preview. Does not render audio; call music_render next.
@@ -517,71 +624,72 @@ def music_compose(
     sparse|heartbeat|none or [[beat, "kick", vel]...]) | notes (explicit only).
     Explicit `notes` for a section override the role there. Instruments default from the mood
     (dark, calm, tense, heroic, happy) when omitted. Collisions need overwrite=true (history
-    kept); a new revision makes old renders stale."""
-    return _wrap(mus.music_compose, _project(), asset_id, spec, tags, description, overwrite)
+    kept); a new revision makes old renders stale.
+    style: optional style name from style_list; default is the project's style."""
+    return _wrap(mus.music_compose, _project(style, project), asset_id, spec, tags, description, overwrite)
 
 
 @mcp.tool()
-def music_render(asset_id: str) -> list:
+def music_render(asset_id: str, project: str | None = None) -> list:
     """Render the current MIDI with FluidSynth (MuseScore_General soundfont) to a seamless loop:
     exports/music/<id>.wav (16-bit) and .ogg, exactly loop-length; an intro file too if the loop
     starts after bar 0. Mastered to style.json music_loudness_target_lufs with a circular
     limiter (no fades/trim, so the seam stays continuous). Writes previews/<id>.render.png:
     waveform, spectrogram, seam zoom and level across two passes."""
-    return _with_image(_wrap(mus.music_render, _project(), asset_id))
+    return _with_image(_wrap(mus.music_render, _project(project=project), asset_id))
 
 
 @mcp.tool()
-def music_stems(asset_id: str) -> dict:
+def music_stems(asset_id: str, project: str | None = None) -> dict:
     """Export each instrument separately (exports/music/<id>.stems/<name>.wav/.ogg + stems.json)
     for adaptive music. Stems use the full mix's gain and loop length so they stay aligned and
     sum back to the mix. Renders the mix first if it's missing or stale."""
-    return _wrap(mus.music_stems, _project(), asset_id)
+    return _wrap(mus.music_stems, _project(project=project), asset_id)
 
 
 # ---- asset library -----------------------------------------------------------------------
 
 @mcp.tool()
-def library_search(query: str = "", type: str = "any", refresh: bool = False) -> dict:
+def library_search(query: str = "", type: str = "any", refresh: bool = False, project: str | None = None) -> dict:
     """Search for CC0 asset packs: Kenney's GitHub starter kits (catalog cached 24 h) plus
     anything in library/inbox/. type: sprites | tiles | ui | audio | models | textures |
     backgrounds | any. Returns name, tags, per-type file counts, tile size (once indexed),
     page URL, and whether it's already fetched/verified. kenney.nl itself is never contacted
     (its robots.txt disallows bots); download other Kenney packs by hand into library/inbox/."""
-    return _wrap(Library(_project()).search, query, type, refresh)
+    return _wrap(Library(_project(project=project)).search, query, type, refresh)
 
 
 @mcp.tool()
-def library_fetch(pack_url: str) -> dict:
+def library_fetch(pack_url: str, project: str | None = None) -> dict:
     """Download a pack once and unzip it into library/kenney/<pack>/ (cached by commit/sha, never
     downloaded twice). pack_url: a GitHub repo URL from library_search, or 'inbox:<file or
     folder>' for something you downloaded by hand. GitHub requests go one at a time, 3 s apart,
     with a Kiln User-Agent. Run library_verify next."""
-    return _wrap(Library(_project()).fetch, pack_url)
+    return _wrap(Library(_project(project=project)).fetch, pack_url)
 
 
 @mcp.tool()
-def library_verify(pack: str) -> dict:
+def library_verify(pack: str, project: str | None = None) -> dict:
     """Check the pack's license files say CC0 or public domain (and nothing conflicting). Packs
     that fail are never indexed or usable. Screenshots, logos, splash screens and fonts are
     excluded from use."""
-    return _wrap(Library(_project()).verify, pack)
+    return _wrap(Library(_project(project=project)).verify, pack)
 
 
 @mcp.tool()
-def library_index() -> dict:
+def library_index(project: str | None = None) -> dict:
     """Scan all verified packs; record every usable file (pack, type, size, dimensions or
     duration, palette, license, tags) in library/library.json and build contact sheets per pack
     and per category under library/sheets/."""
-    return _wrap(Library(_project()).index)
+    return _wrap(Library(_project(project=project)).index)
 
 
 @mcp.tool()
-def library_find(description: str, type: str | None = None, limit: int = 12) -> list:
+def library_find(description: str, type: str | None = None, limit: int = 12, project: str | None = None) -> list:
     """Search the library index (e.g. 'coin pickup sound', '16x16 grass tile') and return the
     best matching files with a contact sheet of them to look at. type narrows to one asset type
     (sprite, tile, ui, background, texture, sfx, music, model, vector)."""
-    return _with_image(_wrap(Library(_project()).find, description, type, limit))
+    return _with_image(_wrap(Library(_project(project=project)).find, description, type, limit))
 
 
 @mcp.tool()
@@ -594,47 +702,48 @@ def library_use(
     tags: list[str] | None = None,
     description: str = "",
     overwrite: bool = False,
+    project: str | None = None,
 ) -> list:
     """Use a library file. mode='reference': style inspiration only for an original asset
     (logged in library.json, nothing added to the game). mode='import': copy it into the game
     as a normal asset (sfx are loudness-matched to style.json; the untouched original is kept)
     with license, pack and exact source URL logged in assets.json. tile_size splits an imported
     tileset image into tiles. Imports are marked needs_review."""
-    res = _wrap(libuse.library_use, _project(), file, asset_id, mode, tile_size, as_type,
+    res = _wrap(libuse.library_use, _project(project=project), file, asset_id, mode, tile_size, as_type,
                 overwrite, tags, description)
     return _with_image(res)
 
 
 @mcp.tool()
-def credits_export() -> dict:
+def credits_export(project: str | None = None) -> dict:
     """Write CREDITS.md in the project root: every imported pack (author, source, commit,
     license, which assets use it), imported samples, the SoundFont credit if music was rendered,
     and packs used only as style references."""
-    return _wrap(libuse.credits_export, _project())
+    return _wrap(libuse.credits_export, _project(project=project))
 
 
 # ---- animation clips and videos ---------------------------------------------------------------
 
 @mcp.tool()
 def animation_register(asset_id: str, clip: dict, tags: list[str] | None = None,
-                       description: str = "", overwrite: bool = False) -> dict:
+                       description: str = "", overwrite: bool = False, project: str | None = None) -> dict:
     """Store a reusable animation clip as its own asset (animations/<id>.json) with a curve chart
     as preview. clip: {"fps": 24, "frames": 49, "loop": true, "curves": {"<channel>": [[frame,
     value], ...]}, "units": {...}, "applies_to": [...], "realized_by": {...}}. Channels are plain
     numbers over frames (e.g. lift as a fraction of model size, yaw_turns) so 3D rigs, sprites and
     videos can all read them. Store every animation you make this way, not only inside a model."""
-    return _wrap(media.animation_register, _project(), asset_id, clip, tags, description, overwrite)
+    return _wrap(media.animation_register, _project(project=project), asset_id, clip, tags, description, overwrite)
 
 
 @mcp.tool()
 def video_register(asset_id: str, file_path: str, links: dict | None = None, poster: str | None = None,
                    tags: list[str] | None = None, description: str = "", render: dict | None = None,
-                   overwrite: bool = False) -> dict:
+                   overwrite: bool = False, project: str | None = None) -> dict:
     """Store an mp4/webm as a video asset and link it to what it shows. links: {"models": [ids],
     "animations": [ids], "sounds": [ids], "images": [ids]}; ids must exist. The library page
     lists the video on every linked asset and the linked assets on the video. poster: optional
     png (default: the middle frame). render: optional notes such as engine and machine."""
-    return _wrap(media.video_register, _project(), asset_id, file_path, links, poster, tags,
+    return _wrap(media.video_register, _project(project=project), asset_id, file_path, links, poster, tags,
                  description, render, overwrite)
 
 
@@ -643,12 +752,18 @@ def video_register(asset_id: str, file_path: str, links: dict | None = None, pos
 @mcp.tool()
 def model_create(
     asset_id: str,
-    script: str,
+    script: str | None = None,
     seed: int | None = None,
     tags: list[str] | None = None,
     category: str = "prop",
     description: str = "",
     overwrite: bool = False,
+    style: str | None = None,
+    project: str | None = None,
+    parts: dict[str, str] | None = None,
+    review: str | None = None, views: list[str | dict] | None = None, render: str | None = None,
+    tile: int | None = None, image: bool = True, display_px: int | None = None,
+    closeup_part: str | None = None,
 ) -> list:
     """Build a 3D model by running a bpy script in headless Blender. Saves a .blend master and a
     glTF (.glb, Y-up) next to it, runs model_check and renders the preview sheet (8-angle
@@ -666,49 +781,89 @@ def model_create(
     Build with applied transforms, put the origin at the bottom-center of one root object, face
     the front toward -Y, and name moving parts ('lid', 'door') for rig_basic.
     category picks the style.json poly budget: prop_small | prop | character | vehicle |
-    environment."""
-    res = _wrap(m3d.model_create, _project(), asset_id=asset_id, script=script, seed=seed,
-                tags=tags, category=category, description=description, overwrite=overwrite)
+    environment.
+    parts: instead of script, an ordered {name: script section}; run in order in one shared
+    namespace, each tagged with its name so one part can later be revised (model_revise part=)
+    or previewed alone (model_preview only_parts=) without resending the rest.
+    style: optional style name from style_list; default is the project's style.
+    Review image params (review, views, render, tile, image, display_px, closeup_part): see
+    model_preview. Default sheet unchanged."""
+    rv = _review(review, views, render, tile, image, display_px, closeup_part)
+    res = _wrap(m3d.model_create, _project(style, project), asset_id=asset_id, script=script, seed=seed,
+                tags=tags, category=category, description=description, overwrite=overwrite, parts=parts,
+                rv=rv)
     return _with_image(res)
 
 
 @mcp.tool()
-def model_revise(asset_id: str, script: str, note: str = "", worker: str = "auto") -> list:
-    """New revision from a full replacement script (same seed). Bakes, rigs and LODs applied
-    earlier are re-applied automatically, in order."""
-    return _with_image(_wrap(m3d.model_revise, _project(), asset_id, script, note, worker=worker))
+def model_revise(asset_id: str, script: str | None = None, note: str = "", worker: str = "auto",
+                 project: str | None = None, edits: list[dict] | None = None,
+                 part: str | None = None, add_part: str | None = None,
+                 remove_part: str | None = None,
+                 review: str | None = None, views: list[str | dict] | None = None,
+                 render: str | None = None, tile: int | None = None, image: bool = True,
+                 display_px: int | None = None, closeup_part: str | None = None) -> list:
+    """New revision (same seed) from a full replacement script, or edits: [{find, replace, count?}]
+    patching the stored script (each find must match exactly count times, default 1). Pass exactly
+    one. Bakes, rigs and LODs applied earlier are re-applied automatically, in order.
+    Part models: pass part=<name> (script/edits then change only that part), or add_part=<name>
+    with its script (appended last), or remove_part=<name>. A plain script model is part "main".
+    Review image params: see model_preview."""
+    rv = _review(review, views, render, tile, image, display_px, closeup_part)
+    return _with_image(_wrap(m3d.model_revise, _project(project=project), asset_id, script, note,
+                             worker=worker, edits=edits, part=part, add_part=add_part,
+                             remove_part=remove_part, rv=rv))
 
 
 @mcp.tool()
 def model_preview(asset_id: str, textured_engine: str = "eevee", size: int = 256,
-                  worker: str = "auto") -> list:
+                  worker: str = "auto", project: str | None = None,
+                  only_parts: list[str] | None = None,
+                  review: str | None = None, views: list[str | dict] | None = None,
+                  render: str | None = None, tile: int | None = None, image: bool = True,
+                  display_px: int | None = None, closeup_part: str | None = None) -> list:
     """Re-render the preview sheet: turntable from 8 angles + top view in solid, wireframe and
     textured modes (+ animation strips if rigged). textured_engine: eevee (default), cycles
     (final quality; sent to a remote worker from workers.json if one is enabled), workbench.
-    worker: auto | local | <worker name>. Render times are logged to renders.json."""
-    return _with_image(_wrap(m3d.model_preview, _project(), asset_id, textured_engine, size,
-                             worker))
+    worker: auto | local | <worker name>. Render times are logged to renders.json.
+    only_parts: render just those named parts, isolated (stored preview and check untouched).
+    Review image (all 3D create/revise/preview/bake/lod/rig tools take these; default = the
+    9-view sheet): review = rough (3 clay views, small) | detail (front, three_quarter, right,
+    textured, larger) | closeup (+closeup_part=<part>, isolated) | in_app (one render of
+    display_px, default 128). views: names front back left right three_quarter top, or
+    "az=45,el=30" / {"az":45,"el":30}. render: clay | textured | wire (comma-separated for rows).
+    tile: px per view. image=false returns no image (check text and saved preview remain). A custom
+    review is saved to previews/<id>.review.png here (stored preview kept), animation strips skipped.
+    Results carry est_image_tokens = ceil(w*h/750)."""
+    rv = _review(review, views, render, tile, image, display_px, closeup_part)
+    return _with_image(_wrap(m3d.model_preview, _project(project=project), asset_id, textured_engine, size,
+                             worker, only_parts=only_parts, rv=rv))
 
 
 @mcp.tool()
-def model_check(asset_id: str) -> dict:
+def model_check(asset_id: str, project: str | None = None) -> dict:
     """Triangles vs the style.json poly budget, size in meters, origin and up axis, flipped
     normals, non-manifold/open geometry, missing or overlapping UVs, unapplied transforms,
     texture sizes and texel density, and the exported glTF's triangle count."""
-    return _wrap(m3d.model_check, _project(), asset_id)
+    return _wrap(m3d.model_check, _project(project=project), asset_id)
 
 
 @mcp.tool()
 def texture_bake(asset_id: str, maps: list[str] | None = None, size: int = 512,
-                 inputs: dict | None = None, samples: int = 32, worker: str = "auto") -> list:
+                 inputs: dict | None = None, samples: int = 32, worker: str = "auto", project: str | None = None,
+                 review: str | None = None, views: list[str | dict] | None = None,
+                 render: str | None = None, tile: int | None = None, image: bool = True,
+                 display_px: int | None = None, closeup_part: str | None = None) -> list:
     """Bake base_color, normal, roughness and ao maps with Cycles (GPU if available) and replace
     each object's materials with one baked material (AO wired for glTF). inputs feed image-module
     textures in first: {"<material name or *>": {"asset": "<image asset id>[:<tile name>]",
     "scale": 1.0, "pixelated": true, "tint": true}} (box-projected, multiplied with the material
     color when tint). Objects without clean UVs get a new non-overlapping UV map. worker: auto (the
-    Mac render worker when it is enabled and awake, else local) | local | <worker name>."""
-    return _with_image(_wrap(m3d.texture_bake, _project(), asset_id, maps, size, inputs, samples,
-                             worker=worker))
+    Mac render worker when it is enabled and awake, else local) | local | <worker name>.
+    Review image params: see model_preview."""
+    rv = _review(review, views, render, tile, image, display_px, closeup_part)
+    return _with_image(_wrap(m3d.texture_bake, _project(project=project), asset_id, maps, size, inputs, samples,
+                             worker=worker, rv=rv))
 
 
 @mcp.tool()
@@ -726,6 +881,7 @@ def video_render(
     description: str = "",
     overwrite: bool = False,
     worker: str = "auto",
+    project: str | None = None,
 ) -> dict:
     """Render a rigged model's animation as a video asset: studio set, the model playing `action`,
     optional particles (the animation asset holding an emitter spec, e.g. snowman_spin_particles)
@@ -733,35 +889,44 @@ def video_render(
     everything it shows. The frames render on the Mac worker when it is enabled (auto), else here.
     clips: animation clip assets to link. frame_end defaults to the particle clip's length.
     Only render when the user asks for a video; it takes minutes locally."""
-    return _wrap(m3dvideo.video_render, _project(), asset_id, video_id, action, particles=particles,
+    return _wrap(m3dvideo.video_render, _project(project=project), asset_id, video_id, action, particles=particles,
                  sound=sound, clips=clips, frame_end=frame_end, resolution=resolution, samples=samples,
                  tags=tags, description=description, overwrite=overwrite, worker=worker)
 
 
 @mcp.tool()
-def lod_generate(asset_id: str, levels: list[float] | None = None) -> list:
+def lod_generate(asset_id: str, levels: list[float] | None = None, project: str | None = None,
+                 review: str | None = None, views: list[str | dict] | None = None,
+                 render: str | None = None, tile: int | None = None, image: bool = True,
+                 display_px: int | None = None, closeup_part: str | None = None) -> list:
     """Decimated LODs (ratios, default [0.5, 0.25]) exported as lod_N.glb next to the model,
-    with triangle counts."""
-    return _with_image(_wrap(m3d.lod_generate, _project(), asset_id, levels))
+    with triangle counts. Review image params: see model_preview."""
+    rv = _review(review, views, render, tile, image, display_px, closeup_part)
+    return _with_image(_wrap(m3d.lod_generate, _project(project=project), asset_id, levels, rv=rv))
 
 
 @mcp.tool()
 def rig_basic(asset_id: str, type: str, animations: list[str] | None = None,
               part: str | None = None, open_degrees: float = 105,
-              hinge_side: str = "back") -> list:
+              hinge_side: str = "back", project: str | None = None,
+              review: str | None = None, views: list[str | dict] | None = None,
+              render: str | None = None, tile: int | None = None, image: bool = True,
+              display_px: int | None = None, closeup_part: str | None = None) -> list:
     """Add a simple armature and keyframed actions (exported in the glTF).
     type: hinge (a part named lid/door, or `part`, rotates on its back edge; open/close) |
     spin (spin, idle) | biped (auto-weighted simple skeleton; idle, walk) | static (idle).
-    animations overrides the default list."""
-    return _with_image(_wrap(m3d.rig_basic, _project(), asset_id, type, animations, part,
-                             open_degrees, hinge_side))
+    animations overrides the default list. Review image params: see model_preview (the default
+    sheet shows the animation strips; custom reviews skip them)."""
+    rv = _review(review, views, render, tile, image, display_px, closeup_part)
+    return _with_image(_wrap(m3d.rig_basic, _project(project=project), asset_id, type, animations, part,
+                             open_degrees, hinge_side, rv=rv))
 
 
 @mcp.tool()
-def render_times() -> dict:
+def render_times(project: str | None = None) -> dict:
     """Render-time history from renders.json, summarized per machine, engine and resolution,
     plus the configured remote workers."""
-    p = _project()
+    p = _project(project=project)
     return {"summary": m3d_blender.render_summary(p),
             "workers": [{k: w.get(k) for k in ("name", "transport", "host", "enabled", "use_for")}
                         for w in _wrap(m3d_blender.load_workers, p)],
@@ -771,30 +936,31 @@ def render_times() -> dict:
 # ---- export + pull -------------------------------------------------------------------------
 
 @mcp.tool()
-def export(profile: str, asset_ids: list[str] | None = None, tag: str | None = None) -> dict:
+def export(profile: str, asset_ids: list[str] | None = None, tag: str | None = None, project: str | None = None) -> dict:
     """Convert masters into an engine's formats under exports/<profile>/, laid out exactly as they
     go in the game project, and write kiln_EXPORT_REPORT.md listing anything still marked
     needs_review. Pass asset_ids OR tag. Profiles: godot, unity, ios_native, generic (JSON configs;
     add more in <project>/export_profiles/). Music needs a current music_render; models need a
     .blend master for FBX/USDZ."""
-    return _wrap(kexport.export, _project(), profile, asset_ids, tag)
+    return _wrap(kexport.export, _project(project=project), profile, asset_ids, tag)
 
 
 @mcp.tool()
-def asset_pull(profile: str, since: str | None = None) -> dict:
+def asset_pull(profile: str, since: str | None = None, project: str | None = None) -> dict:
     """Exported files for a profile with download URLs served by Kiln (token included), sha256
     checksums and each file's target path inside the game project. since: ISO timestamp; only
     files exported after it. Starts Kiln's LAN file server on first use (port 47653, or
     KILN_SERVE_PORT). For another machine, run `kiln-pull-server` instead."""
-    p = _project()
+    p = _project()  # the default project owns the file server and its token
+    _project(project=project)  # unknown name -> error listing the projects
     base = _wrap(kserve.ensure_server, p)
-    return _wrap(kserve.pull_payload, p, profile, since, base)
+    return _wrap(kserve.pull_payload, p, profile, since, base, project)
 
 
 @mcp.tool()
-def export_profiles() -> list:
+def export_profiles(project: str | None = None) -> list:
     """Available export profiles (built-in and project-defined)."""
-    return _wrap(kexport.list_profiles, _project())
+    return _wrap(kexport.list_profiles, _project(project=project))
 
 
 # ---- transports ---------------------------------------------------------------------------

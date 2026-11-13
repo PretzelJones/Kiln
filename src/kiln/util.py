@@ -67,3 +67,46 @@ def write_json(path: Path, obj: Any) -> None:
 def read_json(path: Path) -> Any:
     with open(path, "r", encoding="utf-8") as f:
         return json.load(f)
+
+
+# ---- patch edits for *_revise tools ---------------------------------------------------
+
+def apply_edits(text: str, edits: Any) -> str:
+    """Apply [{find, replace, count?}] in order. Each find must occur exactly `count` times
+    (default 1) in the text as it stands after the earlier edits; else KilnError names the pair."""
+    if not isinstance(edits, list) or not edits:
+        raise KilnError("edits must be a non-empty list of {find, replace} objects.")
+    for i, ed in enumerate(edits):
+        if (not isinstance(ed, dict) or not isinstance(ed.get("find"), str) or not ed["find"]
+                or not isinstance(ed.get("replace"), str)):
+            raise KilnError(f"edits[{i}] needs a non-empty string 'find' and a string 'replace'.")
+        want = ed.get("count", 1)
+        if isinstance(want, bool) or not isinstance(want, int) or want < 1:
+            raise KilnError(f"edits[{i}] count must be an integer >= 1.")
+        found = text.count(ed["find"])
+        if found == 0:
+            raise KilnError(f"edits[{i}]: find text not found.")
+        if found != want:
+            raise KilnError(f"edits[{i}]: find text matches {found} times, expected {want}; "
+                            "add context to make it unique or set count.")
+        text = text.replace(ed["find"], ed["replace"])
+    return text
+
+
+def revise_source(stored: Any, source: Any, edits: Any) -> tuple[Any, dict[str, Any] | None]:
+    """Exactly one of `source` (full replacement) or `edits` (patch of the stored source).
+    Returns (new_source, patch_info or None). A structured (dict/list) stored source is patched
+    as its JSON text (indent=2) and parsed back."""
+    if (source is None) == (edits is None):
+        raise KilnError("Pass exactly one of source (full replacement) or edits (patch).")
+    if edits is None:
+        return source, None
+    if stored is None:
+        raise KilnError("This asset has no stored source to patch; pass a full replacement.")
+    if isinstance(stored, str):
+        return apply_edits(stored, edits), {"patch": True, "edits": len(edits)}
+    out = apply_edits(json.dumps(stored, indent=2), edits)
+    try:
+        return json.loads(out), {"patch": True, "edits": len(edits)}
+    except json.JSONDecodeError as exc:
+        raise KilnError(f"Edited source is no longer valid JSON: {exc}") from exc

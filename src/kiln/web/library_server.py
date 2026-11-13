@@ -1,7 +1,9 @@
 """kiln-library-server: a read-only, LAN-only web page for browsing every asset Kiln has made.
 
 Library root ($KILN_LIBRARY_ROOT, else $KILN_ROOT): either one Kiln project (a folder with
-assets.json) or a folder of projects (each subfolder with its own assets.json). Nothing is
+assets.json) or a folder of projects (each subfolder with its own assets.json). With $KILN_PROJECTS
+set (and no $KILN_LIBRARY_ROOT) its projects are listed too. /api/assets?project=<name> and the
+page's project selector (also ?project= in the page URL) show one project; default = all. Nothing is
 written, nothing needs a login, and only files that belong to assets are served: never anything
 under a dot-folder (.kiln/ holds serve_token and mcp_token), never workers.json, never source
 code. See docs/LIBRARY_WEB.md.
@@ -54,8 +56,10 @@ def section_of(entry: dict) -> str:
 class Library:
     """Discovers projects under the root and reads their manifests (cached by mtime)."""
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, extra: Path | None = None):
+        """extra: another folder of projects (e.g. $KILN_PROJECTS) listed after the root's."""
         self.root = root.resolve()
+        self.extra = extra.resolve() if extra is not None else None
         self._cache: dict[str, tuple[float, dict]] = {}
         self._thumbs: dict[tuple, bytes] = {}
         self._lock = threading.Lock()
@@ -64,11 +68,12 @@ class Library:
         out: dict[str, Path] = {}
         if (self.root / "assets.json").is_file():
             out[self.root.name if PROJECT_RE.match(self.root.name) else "project"] = self.root
-        if self.root.is_dir():
-            for d in sorted(self.root.iterdir()):
-                if (d.is_dir() and not d.name.startswith(".") and PROJECT_RE.match(d.name)
-                        and (d / "assets.json").is_file()):
-                    out.setdefault(d.name, d)
+        for base in (self.root, self.extra):
+            if base is not None and base.is_dir():
+                for d in sorted(base.iterdir()):
+                    if (d.is_dir() and not d.name.startswith(".") and PROJECT_RE.match(d.name)
+                            and (d / "assets.json").is_file()):
+                        out.setdefault(d.name, d)
         return out
 
     def manifest(self, key: str) -> dict:
@@ -141,9 +146,13 @@ class Library:
             return None
         return f"/f/{urllib.parse.quote(key)}/" + "/".join(urllib.parse.quote(p) for p in rel.split("/"))
 
-    def listing(self) -> dict:
+    def listing(self, project: str | None = None) -> dict:
+        """project: only that project's assets (KeyError if unknown); default = all."""
+        names = list(self.projects())
+        if project and project not in names:
+            raise KeyError(project)
         cards = []
-        for key in self.projects():
+        for key in [project] if project else names:
             for e in self.manifest(key).get("assets", {}).values():
                 try:
                     cards.append(self.card(key, e))
@@ -155,7 +164,7 @@ class Library:
             counts[c["section"]] += 1
         tags = sorted({t for c in cards for t in c["tags"]})
         return {"sections": [{"key": k, "label": lab, "count": counts[k]} for k, lab in SECTIONS],
-                "projects": list(self.projects()), "tags": tags, "assets": cards,
+                "projects": names, "project": project or "", "tags": tags, "assets": cards,
                 "root": self.root.name}
 
     # ---- detail --------------------------------------------------------------------------
@@ -340,7 +349,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, (STATIC / "model-viewer.min.js").read_bytes(),
                                   "text/javascript", {"Cache-Control": "public, max-age=604800"})
             if path == "/api/assets":
-                return self._json(lib.listing())
+                proj = (urllib.parse.parse_qs(u.query).get("project") or [""])[0]
+                try:
+                    return self._json(lib.listing(proj or None))
+                except KeyError:
+                    return self._json({"error": f"unknown project {proj!r}",
+                                       "projects": list(lib.projects())}, 404)
             m = re.fullmatch(r"/api/asset/([^/]+)/([^/]+)", path)
             if m:
                 return self._json(lib.detail(urllib.parse.unquote(m.group(1)),
@@ -405,8 +419,9 @@ class DualStackServer(ThreadingHTTPServer):
         super().server_bind()
 
 
-def make_server(root: Path, host: str = "::", port: int = DEFAULT_PORT) -> ThreadingHTTPServer:
-    handler = type("LibraryHandler", (Handler,), {"library": Library(root)})
+def make_server(root: Path, host: str = "::", port: int = DEFAULT_PORT,
+                extra: Path | None = None) -> ThreadingHTTPServer:
+    handler = type("LibraryHandler", (Handler,), {"library": Library(root, extra)})
     cls = DualStackServer if ":" in host else ThreadingHTTPServer
     return cls((host, port), handler)
 
@@ -422,7 +437,10 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=int(os.environ.get("KILN_LIBRARY_PORT", DEFAULT_PORT)))
     args = ap.parse_args()
     root = Path(args.root).expanduser()
-    srv = make_server(root, args.host, args.port)
+    extra = os.environ.get("KILN_PROJECTS")  # other projects beside the root (not with KILN_LIBRARY_ROOT)
+    srv = make_server(root, args.host, args.port,
+                      Path(extra).expanduser() if extra and not os.environ.get("KILN_LIBRARY_ROOT")
+                      else None)
     projects = list(srv.RequestHandlerClass.library.projects())
     print(f"kiln-library-server: {root.resolve()}  projects: {projects or 'none yet'}\n"
           f"  http://<this host>:{args.port}/   (read-only, no login: keep it on your LAN)",

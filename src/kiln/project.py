@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from . import style as style_mod
+from . import style_lib
 from .util import (
     CollisionError,
     KilnError,
@@ -61,7 +62,7 @@ DEFAULT_ROOT = "./kiln_project"
 # Fields restored from a revision snapshot on revert.
 SNAPSHOT_FIELDS = (
     "category", "description", "seed", "tags", "dimensions", "license", "source_url", "notes",
-    "needs_review", "links",
+    "needs_review", "links", "style",
 )
 
 PART_RE = re.compile(r"^[a-z0-9][a-z0-9_]*\.[a-z0-9]+$")
@@ -71,6 +72,43 @@ _lock = threading.RLock()  # MCP SDK v2 runs sync tools on worker threads.
 
 def root_from_env() -> Path:
     return Path(os.environ.get("KILN_ROOT", DEFAULT_ROOT)).expanduser().resolve()
+
+
+def projects_root() -> Path:
+    """Folder holding the projects: $KILN_PROJECTS, else the parent of KILN_ROOT."""
+    env = os.environ.get("KILN_PROJECTS")
+    return Path(env).expanduser().resolve() if env else root_from_env().parent
+
+
+def project_dirs() -> dict[str, Path]:
+    """name (folder name) -> folder for every Kiln project: the default KILN_ROOT plus the
+    initialized project folders directly under projects_root()."""
+    default = root_from_env()
+    out = {default.name: default}
+    base = projects_root()
+    if base.is_dir():
+        for d in sorted(base.iterdir()):
+            if d.is_dir() and not d.name.startswith(".") and (d / "assets.json").is_file():
+                out.setdefault(d.name, d.resolve())
+    return out
+
+
+def resolve_project(name: str | None) -> Path:
+    """Folder for a project name; None/'' = the default KILN_ROOT. The default project is also
+    known by its manifest name. Unknown name -> error listing the names."""
+    default = root_from_env()
+    if not name:
+        return default
+    dirs = project_dirs()
+    if name in dirs:
+        return dirs[name]
+    try:
+        if read_json(default / "assets.json").get("project") == name:
+            return default
+    except (OSError, ValueError, AttributeError):
+        pass
+    raise NotFoundError(f"No project named {name!r} (projects: {', '.join(dirs)}). "
+                        "project_init creates one.")
 
 
 def rev_dirname(n: int) -> str:
@@ -110,6 +148,7 @@ class AssetEntry:
     license: str = "proprietary"
     source_url: str = ""
     notes: str = ""
+    style: str = ""  # style name used ("" = the project's current style)
     needs_review: bool = True
     parts: list[str] = field(default_factory=list)
     reviews: list[dict[str, Any]] = field(default_factory=list)
@@ -144,8 +183,11 @@ def _to_bytes_and_ext(data: bytes | Path | str, ext: str | None, what: str) -> t
 
 
 class Project:
-    def __init__(self, root: Path | str | None = None):
+    def __init__(self, root: Path | str | None = None, styles_dir: Path | str | None = None):
         self.root = Path(root).expanduser().resolve() if root is not None else root_from_env()
+        self._styles_dir = Path(styles_dir) if styles_dir is not None else None
+        self._style_name: str | None = None  # request override, or the style of the asset being revised
+        self._style_explicit = False
 
     # ---- paths -------------------------------------------------------------
     @property
@@ -163,32 +205,123 @@ class Project:
         return p.relative_to(self.root).as_posix()
 
     def is_initialized(self) -> bool:
-        return self.manifest_path.is_file() and self.style_path.is_file()
+        return self.manifest_path.is_file() and (self.style_path.is_file() or bool(self._default_style()))
 
     def require_initialized(self) -> None:
         if not self.is_initialized():
             raise KilnError(f"No Kiln project at {self.root}. Run project_init first.")
 
     # ---- init / style ------------------------------------------------------
-    def init(self, name: str, pixel_scale: int, default_palette: str | list[str]) -> dict[str, Any]:
+    def init(self, name: str, pixel_scale: int = 1, default_palette: str | list[str] = "pico8",
+             sections: Any = ("pixel", "3d", "audio"), kind: str | None = None,
+             style: str | None = None) -> dict[str, Any]:
+        """style: name of a shared style (styles/) to use as the project default instead of
+        writing a project style.json."""
         validate_name(name, "project name")
         with _lock:
             if self.manifest_path.exists() or self.style_path.exists():
                 raise CollisionError(
                     f"A Kiln project already exists at {self.root}; refusing to overwrite it."
                 )
-            style = style_mod.default_style(name, pixel_scale, default_palette)
+            if style:
+                st = style_lib.load(self.styles_dir, style)  # must exist
+            else:
+                st = style_mod.default_style(name, pixel_scale, default_palette, sections, kind)
             for folder in FOLDERS:
                 (self.root / folder).mkdir(parents=True, exist_ok=True)
-            write_json(self.style_path, style)
-            write_json(self.manifest_path, self._empty_manifest(name))
-        return style
+            manifest = self._empty_manifest(name)
+            if style:
+                manifest["default_style"] = style
+            else:
+                write_json(self.style_path, st)
+            write_json(self.manifest_path, manifest)
+        return st
 
-    def load_style(self) -> dict[str, Any]:
-        self.require_initialized()
+    # ---- named styles (shared library) -------------------------------------
+    @classmethod
+    def named(cls, name: str | None) -> "Project":
+        """The project called `name` (None = default). The styles library is shared: every
+        project uses the default project's styles (or $KILN_STYLES_ROOT)."""
+        root = resolve_project(name)
+        return cls(root, style_lib.styles_root(root_from_env()))
+
+    @property
+    def styles_dir(self) -> Path:
+        return self._styles_dir or style_lib.styles_root(self.root)
+
+    def set_default_style(self, name: str) -> None:
+        """Make a shared style the project default (assets.json default_style)."""
+        with _lock:
+            style_lib.load(self.styles_dir, name)  # must exist
+            m = self.load_manifest()
+            m["default_style"] = name
+            self.save_manifest(m)
+
+    def _default_style(self) -> str:
+        """The project's named default style ('' when it just uses its own style.json)."""
+        if not self.manifest_path.is_file():
+            return ""
+        try:
+            d = read_json(self.manifest_path)
+        except (OSError, ValueError):
+            return ""
+        return d.get("default_style") or "" if isinstance(d, dict) else ""
+
+    def _own_style(self) -> dict[str, Any] | None:
+        if not self.style_path.is_file():
+            return None
         style = read_json(self.style_path)
         style_mod.validate_style(style)
-        return style
+        return style_mod.normalize_style(style)
+
+    def _resolve_style(self, name: str) -> dict[str, Any]:
+        own = self._own_style()
+        if own is not None and name == own.get("name") and not (self.styles_dir / name).is_dir():
+            return own
+        return style_lib.load(self.styles_dir, name)
+
+    def set_style(self, name: str | None) -> None:
+        """Request override (the `style` param of create tools); None/'' keeps the default."""
+        if not name:
+            return
+        self.require_initialized()
+        self._resolve_style(name)  # fail early with the list of available styles
+        self._style_name, self._style_explicit = name, True
+
+    def adopt_asset_style(self, e: "AssetEntry") -> None:
+        """Revisions/checks use the style the asset was made in (if it still resolves)."""
+        if self._style_explicit or not e.style:
+            return
+        try:
+            self._resolve_style(e.style)
+        except KilnError:
+            return
+        self._style_name = e.style
+
+    def load_style(self) -> dict[str, Any]:
+        """Effective v2 style: request override > project default style > project style.json."""
+        self.require_initialized()
+        name = self._style_name or self._default_style()
+        ask = ("Name one with the `style` parameter "
+               f"(available: {', '.join(style_lib.names(self.styles_dir))}).")
+        if name:
+            try:
+                return self._resolve_style(name)
+            except NotFoundError as exc:
+                if self._style_name:
+                    raise
+                raise KilnError(f"Project default style {name!r} no longer exists. {ask}") from exc
+        own = self._own_style()
+        if own is None:
+            raise KilnError(f"No style set for this project. {ask}")
+        return own  # v1 files migrate in memory
+
+    def style_name(self) -> str:
+        """Name of the effective style, '' if none resolves (for records)."""
+        try:
+            return self.load_style().get("name") or ""
+        except KilnError:
+            return ""
 
     # ---- manifest ----------------------------------------------------------
     @staticmethod
@@ -259,6 +392,7 @@ class Project:
         parts: dict[str, bytes] | None = None,
         revision_note: str = "",
         links: dict[str, list[str]] | None = None,
+        style: str | None = None,
     ) -> AssetEntry:
         """The one write path every generator uses.
 
@@ -323,6 +457,7 @@ class Project:
                 license=license,
                 source_url=source_url,
                 notes=notes,
+                style=style or self.style_name(),
                 needs_review=needs_review,
                 links={k: list(v) for k, v in (links or {}).items()},
                 parts=[self.rel(live_parts / n) for n in sorted(parts)],
@@ -339,6 +474,7 @@ class Project:
                 "seed": seed,
                 "parts": [self.rel(rdir / "parts" / n) for n in sorted(parts)],
                 "note": revision_note,
+                "style": entry.style,
             }
             entry.revisions.append(rev_record)
 
@@ -515,6 +651,17 @@ class Project:
         except (ValueError, OSError):
             return None
 
+    def mark_revision(self, asset_id: str, revision: int, **fields: Any) -> None:
+        """Add extra fields (e.g. patch info) to a revision's history record."""
+        with _lock:
+            manifest = self.load_manifest()
+            entry = AssetEntry.from_dict(manifest["assets"][asset_id])
+            for r in entry.revisions:
+                if r["revision"] == revision:
+                    r.update(fields)
+            manifest["assets"][asset_id] = entry.to_dict()
+            self.save_manifest(manifest)
+
     # ---- review ------------------------------------------------------------
     def set_review(self, asset_id: str, verdict: str, note: str = "",
                    revision: int | None = None) -> AssetEntry:
@@ -546,6 +693,23 @@ class Project:
             self.save_manifest(manifest)
             return entry
 
+    @staticmethod
+    def _style_summary(style: dict[str, Any]) -> dict[str, Any]:
+        sm = style_mod
+        out: dict[str, Any] = {"version": style["version"], "kind": style.get("kind"),
+                               "name": style.get("name"), "sections": [s for s in sm.SECTIONS if s in style]}
+        if "pixel" in style:
+            pal = sm.pixel_palette(style)
+            out.update(palette=f"{pal['name']} ({len(pal['colors'])} colors)",
+                       pixel_scale=sm.pixel_scale(style), light_direction=sm.light_direction(style))
+        if style.get("review"):
+            out["review"] = style["review"]
+        out["loudness_target_lufs"] = sm.audio_style(style)["loudness_target_lufs"]
+        if "3d" in style:
+            t = sm.style_3d(style)
+            out["3d"] = f"{t['units']}, up={t['up_axis']}"
+        return out
+
     def status(self) -> dict[str, Any]:
         if not self.is_initialized():
             return {"initialized": False, "root": str(self.root)}
@@ -570,13 +734,8 @@ class Project:
             "needs_review": sorted(e.id for e in entries if e.needs_review),
             "missing_files": missing,
             "missing_folders": missing_folders,
-            "style": {
-                "palette": f"{style['palette']['name']} ({len(style['palette']['colors'])} colors)",
-                "pixel_scale": style["pixel_scale"],
-                "light_direction": style["light_direction"],
-                "loudness_target_lufs": style["audio"]["loudness_target_lufs"],
-                "3d": f"{style['3d']['units']}, up={style['3d']['up_axis']}",
-            },
+            "style": self._style_summary(style),
+            "default_style": self._default_style() or None,
         }
 
 
