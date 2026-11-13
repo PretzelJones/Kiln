@@ -772,7 +772,8 @@ def model_create(
     The script starts from an empty metric scene (Z up in Blender, 1 unit = 1 m). Globals: bpy,
     bmesh, math, random (seeded), Vector, Matrix, SEED, PALETTE (style.json hex colors), STYLE
     (style.json 3d settings) and `k`, a helper module:
-      k.mat(name, "#hex" | palette_index, roughness, metallic, emission=None)
+      k.mat(name, color="#hex" | palette name, roughness, metallic, emission=None)  # names: style 3d.palette
+                                                      # (PALETTE_NAMES); k.mat("gingerbread") = that color
       k.box(name, (x, y, z), location=(..), bevel=0.0, material=m)    # bottom at origin z
       k.cylinder(name, radius, depth, vertices=None, location, axis="Z"|"X"|"Y", material)
       k.cone(...), k.sphere(name, radius, segments), k.torus(name, major, minor); k.smooth(obj, angle=30)

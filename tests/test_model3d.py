@@ -404,3 +404,51 @@ def test_smooth_sphere_and_cylinder_from_style(proj):
     assert objs["post"]["verts"] == 48 and objs["post8"]["verts"] == 16
     for n in ("ball", "post"):
         assert objs[n]["smooth_faces"] == objs[n]["faces"] and objs[n]["flipped_faces"] == 0
+
+
+# ---- item 9: named 3d palette colors ----------------------------------------------------------------
+
+def test_color_name_resolution(monkeypatch):
+    k3 = _load_kiln3d_stubbed(monkeypatch)
+    names = {"gingerbread": "#8b5a2b", "icing_white": "#f5f5f5"}
+    pal, leg = list(names.values()), []
+    r = lambda c: k3.resolve_color(c, names, pal, leg)
+    assert r("gingerbread") == "#8b5a2b" and r("#AB5236") == "#AB5236" and leg == []
+    assert r(1) == "#f5f5f5" and len(leg) == 1 and "deprecated" not in leg[0]
+    r(0)
+    assert len(leg) == 1                                   # note recorded once
+    with pytest.raises(ValueError, match="gingerbread, icing_white"):
+        r("gingerbred")
+    # style without a named palette: index and hex keep working, silently
+    leg2 = []
+    assert k3.resolve_color(0, {}, ["#112233"], leg2) == "#112233" and leg2 == []
+    assert k3.resolve_color("112233", {}, [], leg2) == "#112233"
+    with pytest.raises(ValueError, match="no named 3d palette"):
+        k3.resolve_color("wood", {}, [], leg2)
+
+
+def test_palette_3d_names():
+    from kiln import style as style_mod
+    st = style_mod.default_style("m", sections=["3d"])
+    assert style_mod.palette_3d_names(st) == {}
+    st["3d"]["palette"] = {"Wood": "#8B5A2B"}
+    assert style_mod.palette_3d_names(st) == {"Wood": "#8b5a2b"}
+
+
+@needs_blender
+def test_named_colors_in_model(proj):
+    st = proj.load_style()
+    st["3d"]["palette"] = {"icing_white": "#f5f5f5", "gingerbread": "#8b5a2b"}
+    proj.style_path.write_text(json.dumps(st))
+    script = '''
+a = k.mat("icing_white")
+b = k.mat("roof", color="gingerbread")
+c = k.mat("old", 0)
+k.box("base", (0.5, 0.5, 0.5), material=a)
+k.box("top", (0.4, 0.4, 0.4), location=(0, 0, 0.5), material=b)
+'''
+    r = ops.model_create(proj, asset_id="ng", script=script, seed=1)
+    assert r["palette_names"] == "icing_white, gingerbread"
+    assert any("deprecated" in w and "index" in w for w in r["check"]["warnings"])
+    with pytest.raises(KilnError, match="available palette names"):
+        ops.model_create(proj, asset_id="bad", script='k.mat("m", "nope")\nk.box("b", (1,1,1))')

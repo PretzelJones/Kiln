@@ -323,6 +323,7 @@ def run_check():
     else:
         warnings.append(f"{len(roots)} root objects; parent them to one root so the asset moves "
                         "as one")
+    warnings.extend(f"deprecated: {n}" for n in k.LEGACY)
     if bpy.context.scene.unit_settings.scale_length != 1.0:
         issues.append("scene unit scale is not 1.0")
     if budget is not None and total_tris > budget:
@@ -1091,6 +1092,9 @@ def main():
     random.seed(JOB.get("seed", 0))
     RESULT["device"] = setup_gpu()
     k.PALETTE[:] = JOB.get("palette", [])
+    k.PALETTE_NAMES.clear()
+    k.PALETTE_NAMES.update(JOB.get("palette_names", {}))
+    k.LEGACY.clear()
     k.STYLE.clear()
     k.STYLE.update(JOB.get("style3d", {}))
     mode = JOB["mode"]
@@ -1098,7 +1102,7 @@ def main():
         clear_scene()
         g = {"bpy": bpy, "k": k, "math": math, "random": random, "Vector": Vector,
              "Matrix": Matrix, "bmesh": bmesh, "SEED": JOB.get("seed", 0),
-             "PALETTE": list(k.PALETTE), "STYLE": dict(k.STYLE), "__name__": "__kiln_model__"}
+             "PALETTE": list(k.PALETTE), "PALETTE_NAMES": dict(k.PALETTE_NAMES), "STYLE": dict(k.STYLE), "__name__": "__kiln_model__"}
         t = time.time()
         exec(compile(open(P(JOB["script"])).read(), "model_script.py", "exec"), g)
         RESULT["times"]["script"] = round(time.time() - t, 3)

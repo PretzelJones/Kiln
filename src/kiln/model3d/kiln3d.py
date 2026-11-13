@@ -3,7 +3,8 @@
 Everything builds with applied transforms (no stray scale/rotation), metric units, Z up in
 Blender (exported Y up to glTF), and UVs on every primitive.
 
-    k.mat("wood", "#ab5236", roughness=0.8)          # or k.mat("wood", 4) = palette index
+    k.mat("icing_white")  # or k.mat("roof", color="gingerbread"): names from style 3d.palette (PALETTE_NAMES)
+    k.mat("wood", "#ab5236", roughness=0.8)          # raw hex also works; palette index is deprecated
     crate = k.box("crate", (1, 1, 1), bevel=0.03, material=wood)   # sits on the ground (z=0)
     post  = k.cylinder("post", radius=0.05, depth=1.2, location=(0.4, 0, 0), material=metal)
     k.sphere("ball", radius=0.3); k.smooth(post, angle=40)   # style 3d.* gives segment/shading defaults
@@ -21,19 +22,45 @@ from mathutils import Matrix, Vector
 
 PALETTE: list[str] = []
 STYLE: dict = {}
+PALETTE_NAMES: dict[str, str] = {}  # style 3d.palette {name: hex}; empty when the style has none
+LEGACY: list[str] = []              # by-index color uses (deprecation note, only with named palette)
 _cur: tuple | None = None  # (part name, session_uids of objects that existed before it)
 
 
-def _hex(c) -> tuple[float, float, float, float]:
+def resolve_color(c, names: dict | None = None, palette: list | None = None,
+                  legacy: list | None = None) -> str:
+    """Color spec -> '#rrggbb'. Spec: palette name, '#hex', or (deprecated) palette index."""
+    names = PALETTE_NAMES if names is None else names
+    palette = PALETTE if palette is None else palette
+    legacy = LEGACY if legacy is None else legacy
+    if isinstance(c, bool) or not isinstance(c, (int, str)):
+        raise ValueError(f"color must be a palette name, '#rrggbb' or index, got {c!r}")
     if isinstance(c, int):
-        c = PALETTE[c % len(PALETTE)]
-    c = c.lstrip("#")
+        if names:
+            note = "color given by palette index; use the 3d palette names instead"
+            if note not in legacy:
+                legacy.append(note)
+        if not palette:
+            raise ValueError("no palette defined in the style; use '#rrggbb'")
+        return palette[c % len(palette)]
+    if c in names:
+        return names[c]
+    t = c.lstrip("#")
+    if (c.startswith("#") or not names) and len(t) == 6 and all(x in "0123456789abcdefABCDEF" for x in t):
+        return "#" + t
+    if names:
+        raise ValueError(f"unknown color {c!r}; available palette names: {', '.join(names)}")
+    raise ValueError(f"unknown color {c!r}; this style has no named 3d palette, use '#rrggbb'")
+
+
+def _hex(c) -> tuple[float, float, float, float]:
+    c = resolve_color(c).lstrip("#")
     srgb = [int(c[i:i + 2], 16) / 255 for i in (0, 2, 4)]
     lin = [x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in srgb]
     return (*lin, 1.0)
 
 
-def mat(name: str, color="#c2c3c7", roughness: float = 0.7, metallic: float = 0.0,
+def mat(name: str, color=None, roughness: float = 0.7, metallic: float = 0.0,
         emission=None, emission_strength: float = 0.0):
     m = bpy.data.materials.get(name) or bpy.data.materials.new(name)
     try:
@@ -43,6 +70,8 @@ def mat(name: str, color="#c2c3c7", roughness: float = 0.7, metallic: float = 0.
     bsdf = next((n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
     if bsdf is None:
         bsdf = m.node_tree.nodes.new("ShaderNodeBsdfPrincipled")
+    if color is None:  # no color: a palette name equal to the material name, else the old grey
+        color = name if name in PALETTE_NAMES else "#c2c3c7"
     col = _hex(color)
     bsdf.inputs["Base Color"].default_value = col
     bsdf.inputs["Roughness"].default_value = roughness

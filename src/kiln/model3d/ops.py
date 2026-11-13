@@ -50,7 +50,7 @@ def _base_job(p: Project, category: str, seed: int) -> dict:
     st = _style(p)
     t3 = style_mod.style_3d(st)
     return {"seed": seed, "category": category, "palette": style_mod.palette_3d(st),
-            "style3d": t3, "up_axis": t3.get("up_axis", "Y")}
+            "palette_names": style_mod.palette_3d_names(st), "style3d": t3, "up_axis": t3.get("up_axis", "Y")}
 
 
 def _preview_cfg(textured_engine="eevee", size=256, rv: Review | None = None):
@@ -256,9 +256,11 @@ def _commit(p: Project, *, asset_id: str, res: dict, job_dir: Path, spec: dict, 
         master_ext=".blend", preview=sheet, preview_ext=".png", seed=seed, overwrite=overwrite,
         parts=parts, revision_note=note, needs_review=True, dimensions=dims, **meta)
     timings = blender.log_renders(p, asset_id, res, note)
+    names = json.loads((job_dir / "job.json").read_text()).get("palette_names")
     return {"asset_id": e.id, "revision": e.current_revision, "master": e.master,
             "glb": f"{p.rel(p.parts_dir('model', e.id))}/{e.id}.glb", "preview": e.preview,
             "check": _brief_check(chk), "glb_info": _brief_glb(gi),
+            **({"palette_names": ", ".join(names)} if names else {}),
             "model_parts": res.get("model_parts"),
             "render_times": _times(res, timings), "worker": res.get("worker"),
             "est_image_tokens": review_mod.png_tokens(inline) if inline else 0,

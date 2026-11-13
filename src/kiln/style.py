@@ -213,6 +213,12 @@ def palette_3d(style: dict[str, Any]) -> list[str]:
     return list(pix["palette"]["colors"]) if pix else []
 
 
+def palette_3d_names(style: dict[str, Any]) -> dict[str, str]:
+    """{name: '#rrggbb'} of the style's named 3d palette (empty if it has none)."""
+    pal3 = (normalize_style(style).get("3d") or {}).get("palette")
+    return {str(n): str(c).lower() for n, c in pal3.items()} if isinstance(pal3, dict) else {}
+
+
 def poly_budgets(style: dict[str, Any]) -> dict[str, Any]:
     return style_3d(style).get("poly_budgets", {})
 
