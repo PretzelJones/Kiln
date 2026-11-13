@@ -22,6 +22,7 @@ from .image import ops as img
 from .image import convert
 from .library.library import Library
 from .library import use as libuse
+from . import limits
 from .model3d import ops as m3d
 from . import refcompare
 from .model3d import video as m3dvideo
@@ -135,6 +136,38 @@ def _tracked(fn):
     params += [inspect.Parameter("tokens", inspect.Parameter.KEYWORD_ONLY, default=None, annotation=int | None),
                inspect.Parameter("role", inspect.Parameter.KEYWORD_ONLY, default="", annotation=str)]
     wrapper.__signature__ = sig.replace(parameters=params)
+    return wrapper
+
+
+def _limited(fn):
+    """Revise-tool guard (see limits.py): optional `improved` and `override` params; at a cap,
+    budget or no-progress stop the tool returns a STOP result instead of revising."""
+    sig = inspect.signature(fn)
+
+    @functools.wraps(fn)
+    def wrapper(*args, improved: bool | None = None, override: bool = False, **kwargs):
+        aid = kwargs.get("asset_id") or (args[0] if args else None)
+        p = _wrap(Project.named, kwargs.get("project"))
+        if isinstance(aid, str):
+            stop = limits.check(p, aid, kwargs.get("tier"), improved, override)
+            if stop:
+                return stop
+        res = fn(*args, **kwargs)
+        head = res if isinstance(res, dict) else next((x for x in res if isinstance(x, dict)), None) \
+            if isinstance(res, list) else None
+        if head is not None and isinstance(aid, str):
+            try:
+                head["limits"] = limits.status(p, aid, kwargs.get("tier"))
+            except Exception:
+                pass
+        return res
+
+    params = [q for q in sig.parameters.values() if q.kind != q.VAR_KEYWORD]
+    params += [inspect.Parameter("improved", inspect.Parameter.KEYWORD_ONLY, default=None, annotation=bool | None),
+               inspect.Parameter("override", inspect.Parameter.KEYWORD_ONLY, default=False, annotation=bool)]
+    ann = sig.return_annotation
+    wrapper.__signature__ = sig.replace(parameters=params, return_annotation=(
+        dict if ann is dict else (list | dict if ann is list else ann)))
     return wrapper
 
 
@@ -418,6 +451,7 @@ def sprite_from_image(
 
 @mcp.tool()
 @_tracked
+@_limited
 def sprite_revise(asset_id: str, source: str | dict | list | None = None, note: str = "",
                   project: str | None = None, edits: list[dict] | None = None) -> dict:
     """Add a new revision of an image asset (sprite, ui, tileset or background) from a new source
@@ -425,7 +459,9 @@ def sprite_revise(asset_id: str, source: str | dict | list | None = None, note: 
     For tilesets source is the new `tiles`; for backgrounds the new `layers`.
     Pass exactly one of source (full replacement) or edits: [{find, replace, count?}] patching the
     stored source (each find must match exactly count times, default 1; JSON sources are patched
-    as their indent=2 JSON text)."""
+    as their indent=2 JSON text).
+    Limits (limits.py): improved=<bool> says whether the previous revision improved; at a cap or
+    after 2 non-improvements a STOP result comes back; override=true (coordinator only) bypasses."""
     return _wrap(img.sprite_revise, _project(project=project), asset_id, source, note, edits)
 
 
@@ -567,6 +603,7 @@ def sfx_create(
 
 @mcp.tool()
 @_tracked
+@_limited
 def sfx_revise(asset_id: str, recipe: str | dict, note: str = "", project: str | None = None) -> dict:
     """New revision of an sfx from a full replacement recipe (same seed). note: what changed."""
     return _wrap(sfx.sfx_revise, _project(project=project), asset_id, recipe, note)
@@ -872,6 +909,7 @@ def model_create(
 
 @mcp.tool()
 @_tracked
+@_limited
 def model_revise(asset_id: str, script: str | None = None, note: str = "", worker: str = "auto",
                  project: str | None = None, edits: list[dict] | None = None,
                  part: str | None = None, add_part: str | None = None,
