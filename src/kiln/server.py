@@ -844,11 +844,17 @@ def model_preview(asset_id: str, textured_engine: str = "eevee", size: int = 256
 
 
 @mcp.tool()
-def model_check(asset_id: str, project: str | None = None) -> dict:
+def model_check(asset_id: str, project: str | None = None, base: str | None = None,
+                size: list[float | None] | None = None, size_tol: float = 0.02,
+                ignore: list[str] | None = None) -> dict:
     """Triangles vs the style.json poly budget, size in meters, origin and up axis, flipped
     normals, non-manifold/open geometry, missing or overlapping UVs, unapplied transforms,
-    texture sizes and texel density, and the exported glTF's triangle count."""
-    return _wrap(m3d.model_check, _project(project=project), asset_id)
+    texture sizes and texel density, and the exported glTF's triangle count. Also flags floating
+    (untouching) objects (ignore=[object or part names] to allow), round shapes flat-shaded or with
+    fewer segments than the style, base="name" (object or part): anything past its XY footprint,
+    size=[w,d,h] metres (x,y,z; null skips an axis) within size_tol."""
+    return _wrap(m3d.model_check, _project(project=project), asset_id, base=base, size=size,
+                 size_tol=size_tol, ignore=ignore)
 
 
 @mcp.tool()

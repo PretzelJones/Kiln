@@ -140,9 +140,83 @@ def smooth(ob, angle: float | None = None):
     return ob
 
 
+# ---- pure geometry helpers for model_check (boxes are (lo, hi) xyz tuples; no bpy needed) ----------
+
+def bbox_gap(a, b) -> float:
+    """Distance between two boxes; 0 when they touch or overlap."""
+    return math.sqrt(sum(max(0.0, a[0][i] - b[1][i], b[0][i] - a[1][i]) ** 2 for i in range(3)))
+
+
+def disconnected(boxes: dict, tol: float) -> list[list[str]]:
+    """Groups of names whose boxes don't touch (within tol) the main group (the one with the most
+    objects, then the biggest extent)."""
+    names = list(boxes)
+    par = {n: n for n in names}
+
+    def root(n):
+        while par[n] != n:
+            par[n] = par[par[n]]
+            n = par[n]
+        return n
+
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            if bbox_gap(boxes[a], boxes[b]) <= tol:
+                par[root(a)] = root(b)
+    groups: dict[str, list[str]] = {}
+    for n in names:
+        groups.setdefault(root(n), []).append(n)
+
+    def weight(g):
+        lo = [min(boxes[n][0][i] for n in g) for i in range(3)]
+        hi = [max(boxes[n][1][i] for n in g) for i in range(3)]
+        return len(g), math.prod(h - l for l, h in zip(lo, hi))
+
+    gs = sorted(groups.values(), key=weight, reverse=True)
+    return [sorted(g) for g in gs[1:]]
+
+
+def overhangs(base: tuple, boxes: dict, tol: float) -> list[tuple[str, str, float]]:
+    """(name, side, amount) for each box sticking out of the base's XY footprint by more than tol."""
+    out = []
+    for n, (lo, hi) in boxes.items():
+        for i, ax in enumerate("xy"):
+            if base[0][i] - lo[i] > tol:
+                out.append((n, "-" + ax, base[0][i] - lo[i]))
+            if hi[i] - base[1][i] > tol:
+                out.append((n, "+" + ax, hi[i] - base[1][i]))
+    return out
+
+
+def size_mismatch(dims, want, tol: float) -> list[str]:
+    """Compare w,d,h (x,y,z metres) with the requested size; one short line per axis off by > tol."""
+    return [f"{ax} {d:.3f} m vs requested {w:.3f} m" for ax, d, w in zip("wdh", dims, want)
+            if w is not None and abs(d - w) > tol]
+
+
+def round_issues(name: str, kind: str, seg: int, faces: int, smooth_faces: int, style: dict) -> list[str]:
+    """Round shapes that flat-shade or have fewer sides than the style's 3d.segments/shading ask for."""
+    out = []
+    mode = style_shading(style)[0]
+    if mode in ("smooth", "auto") and faces and smooth_faces < faces / 2:
+        out.append(f"{name}: {kind} is flat shaded (style shading {mode})")
+    want = (style.get("segments") or {}).get(kind) or (
+        (style.get("segments") or {}).get("cylinder") if kind == "torus" else None)
+    if want and seg < int(want):
+        out.append(f"{name}: {kind} has {seg} segments, style wants {want}")
+    return out
+
+
 def flat(ob):
     for p in ob.data.polygons:
         p.use_smooth = False
+    return ob
+
+
+def _round(ob, kind: str, seg: int):
+    """Tag a round shape so model_check can compare it with the style (kind, side count)."""
+    ob["kiln_round"] = kind
+    ob["kiln_seg"] = int(seg)
     return ob
 
 
@@ -185,7 +259,7 @@ def cylinder(name: str, radius: float = 0.5, depth: float = 1.0, vertices: int |
     if axis in ("X", "Y"):
         rot = Matrix.Rotation(math.pi / 2, 4, "Y" if axis == "X" else "X")
         bmesh.ops.transform(bm, matrix=rot, verts=bm.verts)
-    return _auto_shade(_object(name, bm, material, location), True)
+    return _auto_shade(_round(_object(name, bm, material, location), _kind, vertices), True)
 
 
 def cone(name: str, radius: float = 0.5, depth: float = 1.0, vertices: int | None = None,
@@ -207,7 +281,7 @@ def sphere(name: str, radius: float = 0.5, segments: int | None = None, rings: i
                               calc_uvs=True)
     if on_ground:
         bmesh.ops.translate(bm, verts=bm.verts, vec=(0, 0, radius))
-    return _auto_shade(_object(name, bm, material, location), True)
+    return _auto_shade(_round(_object(name, bm, material, location), "sphere", segments), True)
 
 
 def torus(name: str, major: float = 0.5, minor: float = 0.15, segments: int | None = None,

@@ -452,3 +452,45 @@ k.box("top", (0.4, 0.4, 0.4), location=(0, 0, 0.5), material=b)
     assert any("deprecated" in w and "index" in w for w in r["check"]["warnings"])
     with pytest.raises(KilnError, match="available palette names"):
         ops.model_create(proj, asset_id="bad", script='k.mat("m", "nope")\nk.box("b", (1,1,1))')
+
+
+# ---- item 11: smarter model_check -------------------------------------------------------------------
+
+def test_check_geometry_helpers(monkeypatch):
+    k3 = _load_kiln3d_stubbed(monkeypatch)
+    b = lambda x0, x1, z0=0, z1=1: ((x0, -1, z0), (x1, 1, z1))  # noqa: E731
+    assert k3.bbox_gap(b(0, 1), b(1, 2)) == 0 and k3.bbox_gap(b(0, 1), b(1.5, 2)) == pytest.approx(0.5)
+    boxes = {"a": b(0, 1), "b": b(1, 2), "c": b(2.005, 3), "far": b(5, 6)}
+    assert k3.disconnected(boxes, 0.01) == [["far"]]
+    assert k3.disconnected({"a": b(0, 1)}, 0.01) == []
+    over = k3.overhangs(b(0, 2), {"ok": b(0.5, 1.5), "fence": b(1, 2.2)}, 0.05)
+    assert [(n, s) for n, s, _ in over] == [("fence", "+x")]
+    assert k3.size_mismatch((1.0, 2.0, 3.0), (1.01, None, 2.0), 0.02) == ["h 3.000 m vs requested 2.000 m"]
+    st = {"shading": {"mode": "smooth"}, "segments": {"sphere": 16}}
+    assert len(k3.round_issues("s", "sphere", 8, 10, 0, st)) == 2
+    assert k3.round_issues("s", "sphere", 16, 10, 10, st) == []
+    assert k3.round_issues("s", "sphere", 4, 10, 0, {}) == []
+
+
+def test_model_check_flags_float_overhang_flat_sphere_size(proj):
+    st = proj.load_style()
+    st["3d"]["shading"] = {"mode": "smooth", "angle_limit_deg": 40}
+    st["3d"]["segments"] = {"sphere": 16}
+    proj.style_path.write_text(json.dumps(st))
+    script = '''
+m = k.mat("m", 1)
+k.box("base", (2, 2, 0.2), material=m)
+k.box("fence", (0.2, 1, 0.5), location=(1.1, 0, 0.2), material=m)
+k.box("hover", (0.3, 0.3, 0.3), location=(0, 0, 1.5), material=m)
+s = k.sphere("ball", radius=0.2, segments=8, location=(0, 0, 0.2), material=m)
+k.flat(s)
+'''
+    ops.model_create(proj, asset_id="chk11", script=script, category="prop", seed=1)
+    r = ops.model_check(proj, "chk11", base="base", size=[2, 2, 1.0])
+    w = " | ".join(r["warnings"])
+    assert "floating: hover" in w and "fence: overhangs base base" in w
+    assert "ball: sphere is flat shaded" in w and "ball: sphere has 8 segments, style wants 16" in w
+    assert any(i.startswith("size: h") for i in r["issues"])
+    assert "ball" not in w.split("floating")[1].split("|")[0]
+    r2 = ops.model_check(proj, "chk11", ignore=["hover"])
+    assert "floating" not in " ".join(r2["warnings"])

@@ -211,6 +211,33 @@ def uv_overlap(me, uv_layer, grid=128):
     return (round(100 * over / used, 1) if used else 0.0), out_of_range, round(100 * used / grid ** 2, 1)
 
 
+def geometry_checks(boxes, tags, dims, opts, issues):
+    """Floating parts, overhang past opts.base, size vs opts.size. Returns warnings; size goes to issues."""
+    out = []
+    tol = max(0.01, 0.01 * max(dims))
+    skip = set(opts.get("ignore") or [])
+    live = {n: b for n, b in boxes.items() if n not in skip and tags.get(n) not in skip}
+    if len(live) > 1:
+        for g in k.disconnected(live, tol)[:5]:
+            out.append("floating: " + ", ".join(g[:4]) + (f" +{len(g) - 4}" if len(g) > 4 else "")
+                       + " not touching the rest")
+    base = opts.get("base")
+    if base:
+        bn = [n for n in boxes if n == base or tags.get(n) == base]
+        if not bn:
+            out.append(f"base {base!r}: no object or part with that name")
+        else:
+            fp = ([min(boxes[n][0][i] for n in bn) for i in range(3)],
+                  [max(boxes[n][1][i] for n in bn) for i in range(3)])
+            over = k.overhangs(fp, {n: b for n, b in boxes.items() if n not in bn}, opts.get("base_tol", 0.01))
+            for n, side, amt in over[:8]:
+                out.append(f"{n}: overhangs base {base} by {amt:.3f} m ({side})")
+    want = opts.get("size")
+    if want:
+        issues.extend(f"size: {m}" for m in k.size_mismatch(dims, want, opts.get("size_tol", 0.02)))
+    return out
+
+
 def run_check():
     style3d = JOB.get("style3d", {})
     category = JOB.get("category") or "prop"
@@ -222,6 +249,8 @@ def run_check():
     total_tris = 0
     textures = {}
     ms = meshes()
+    opts = JOB.get("check_opts") or {}
+    boxes, tags = {}, {}
     if not ms:
         return {"ok": False, "issues": ["no mesh objects"], "warnings": [], "tris": 0}
     for o in ms:
@@ -232,6 +261,12 @@ def run_check():
         total_tris += tris
         info = {"name": o.name, "tris": tris, "verts": len(me.vertices), "faces": len(me.polygons),
                 "smooth_faces": sum(1 for q in me.polygons if q.use_smooth), "materials": [m.name for m in o.data.materials if m]}
+        bb = [ev.matrix_world @ Vector(c) for c in ev.bound_box]
+        boxes[o.name] = (tuple(min(v[i] for v in bb) for i in range(3)), tuple(max(v[i] for v in bb) for i in range(3)))
+        tags[o.name] = str(o["kiln_part"]) if "kiln_part" in o else None
+        if "kiln_round" in o:
+            warnings.extend(k.round_issues(o.name, str(o["kiln_round"]), int(o.get("kiln_seg", 0)),
+                                           info["faces"], info["smooth_faces"], style3d))
         rot = o.rotation_euler if o.rotation_mode != "QUATERNION" else o.rotation_quaternion.to_euler()
         if any(abs(s - 1) > 1e-4 for s in o.scale):
             (issues if any(s < 0 for s in o.scale) else warnings).append(
@@ -323,6 +358,7 @@ def run_check():
     else:
         warnings.append(f"{len(roots)} root objects; parent them to one root so the asset moves "
                         "as one")
+    warnings.extend(geometry_checks(boxes, tags, dims, opts, issues))
     warnings.extend(f"deprecated: {n}" for n in k.LEGACY)
     if bpy.context.scene.unit_settings.scale_length != 1.0:
         issues.append("scene unit scale is not 1.0")

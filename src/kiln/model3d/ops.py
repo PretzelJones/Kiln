@@ -521,14 +521,18 @@ def model_preview(p: Project, asset_id: str, textured_engine: str = "eevee", siz
         shutil.rmtree(job_dir, ignore_errors=True)
 
 
-def model_check(p: Project, asset_id: str) -> dict[str, Any]:
+def model_check(p: Project, asset_id: str, base: str | None = None, size: list | None = None,
+                size_tol: float = 0.02, ignore: list[str] | None = None) -> dict[str, Any]:
     e = _entry(p, asset_id)
     spec = _spec(p, e)
     job_dir = blender.new_job_dir()
     try:
         shutil.copy2(p.abs(e.master), job_dir / "input.blend")
         job = {**_base_job(p, spec["category"], spec["seed"]), "mode": "open",
-               "blend_in": "input.blend", "check": True}
+               "blend_in": "input.blend", "check": True,
+               "check_opts": {"base": base, "size": size, "size_tol": size_tol, "ignore": ignore}}
+        if size is not None and len(size) != 3:
+            raise KilnError("size is [w, d, h] in metres (x, y, z); use null for an axis to skip.")
         res = _run(p, job, job_dir)
         glb_part = next((r for r in e.parts if r.endswith(f"/{e.id}.glb")), None)
         out = {"asset_id": e.id, "revision": e.current_revision, **res["check"]}
