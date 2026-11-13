@@ -543,6 +543,10 @@ def export(p: Project, profile: str, asset_ids: list[str] | None = None,
                 files = _audio_files(p, e, prof, notes)
             elif e.type == "model":
                 files = _model_files(p, e, prof, notes)
+            elif e.type == "animation" and e.category == "rig_2d":
+                from .. import rig2d
+
+                files = rig2d.export_files(p, e, prof, notes)
             else:
                 skipped.append({"asset_id": e.id, "reason": f"type {e.type} not exportable"})
                 continue

@@ -13,6 +13,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from . import help as kiln_help_text
 from . import media
+from . import rig2d
 from . import review as review_mod
 from . import style_lib
 from .audio import ops as sfx
@@ -894,6 +895,21 @@ def art_import(asset_id: str, file_path: str, type: str = "sprite", remove_bg: b
     return _wrap(media.art_import, _project(style, project), asset_id, file_path, type, remove_bg,
                  bg_color, tolerance, trim, padding, defringe, outline, profiles, size, tags, description,
                  source, license, overwrite)
+
+
+@mcp.tool()
+@_tracked
+def rig_2d(asset_id: str, rig: dict, preview_animation: str | None = None, frames: int = 8,
+           tile: int | None = None, tags: list[str] | None = None, description: str = "",
+           overwrite: bool = False, note: str = "", project: str | None = None) -> dict:
+    """2D cutout rig from image assets. rig = {fps, parts: [{name, asset, parent?, pivot? [x,y] px
+    (default centre), offset? [x,y] from parent pivot, z?}], animations: {name: {duration (s), loop?,
+    tracks: {part: {rotation (deg) | translation [x,y] | scale | visible: [{t, v, ease?}]}}}}}.
+    ease: linear|step|ease_in|ease_out|ease_in_out. Renders a preview strip (frames tiles of
+    `tile` px, one animation). overwrite=true revises (spec kept in history). export() writes
+    rig JSON, part PNGs and per-animation spritesheets in the profile's format."""
+    return _wrap(rig2d.rig_2d, _project(project=project), asset_id, rig, preview_animation, frames,
+                 tile, tags, description, overwrite, note)
 
 
 # ---- 3D (Blender, headless) ----------------------------------------------------------------
