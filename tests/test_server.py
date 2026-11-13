@@ -47,7 +47,7 @@ def test_tools_registered():
         "model_revise", "model_preview", "model_check", "texture_bake", "lod_generate",
         "rig_basic", "render_times", "export", "asset_pull", "export_profiles",
         "style_list", "style_create", "project_list", "project_set_style", "reference_compare",
-        "tokens_log", "image_register",
+        "tokens_log", "image_register", "art_import",
     }
 
 

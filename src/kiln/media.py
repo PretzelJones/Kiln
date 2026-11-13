@@ -239,3 +239,96 @@ def image_register(p: Project, asset_id: str, file_path: str, type: str = "backg
             shutil.copyfile(src, dest)
         out["library_copy"] = p.rel(dest)
     return out
+
+
+# ---- non-pixel art import -----------------------------------------------------------------------
+
+def art_import(p: Project, asset_id: str, file_path: str, type: str = "sprite",
+               remove_bg: bool | None = None, bg_color: str | None = None, tolerance: int = 24,
+               trim: bool | None = None, padding: int = 0, defringe: bool | None = None,
+               outline: bool | None = None, profiles: list[str] | None = None,
+               size: int | None = None, tags: list[str] | None = None, description: str = "",
+               source: str = "", license: str = "proprietary", overwrite: bool = False) -> dict[str, Any]:
+    """Import smooth (non-pixel) artwork with optional cleanup; register with history."""
+    from PIL import Image
+
+    from .export.exporter import load_profile
+    from .image import artimport as ai
+    from .style import is_pixel_style
+
+    validate_name(asset_id, "asset id")
+    wallpaper = type == "wallpaper"
+    rtype = "background" if wallpaper else type
+    if rtype not in IMAGE_TYPES:
+        raise KilnError(f"type must be one of {list(IMAGE_TYPES) + ['wallpaper']}.")
+    src = Path(file_path).expanduser()
+    if not src.is_file():
+        raise KilnError(f"File not found: {src}")
+    try:
+        im = Image.open(src)
+        fmt = (im.format or "").lower()
+        im.load()
+    except Exception as exc:
+        raise KilnError(f"{src.name!r} isn't a readable image: {exc}") from exc
+    if fmt not in ("png", "jpeg", "webp"):
+        raise KilnError(f"{src.name!r} is {fmt or 'unknown'}; want png, jpg or webp.")
+    dflt = ai.default_steps("wallpaper" if wallpaper else rtype)
+    want = {"remove_bg": remove_bg, "trim": trim, "defringe": defringe, "outline": outline}
+    steps = {k: (dflt[k] if v is None else bool(v)) for k, v in want.items()}
+    style = p.load_style()
+    if is_pixel_style(style) and (any(steps.values()) or size):
+        raise KilnError("The active style is pixel art; smooth processing would break it. "
+                        "Use sprite_from_image, or import as is with image_register.")
+    profs = {n: load_profile(p, n) for n in (profiles or [])}
+    src_hash = ai.sha256_file(src)
+    applied: list[dict[str, Any]] = []
+    out = im.convert("RGBA")
+    if steps["remove_bg"]:
+        col = None
+        if bg_color:
+            h = bg_color.lstrip("#")
+            if len(h) != 6:
+                raise KilnError("bg_color must be #rrggbb.")
+            col = tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+        out, info = ai.remove_background(out, col, tolerance)
+        applied.append({"step": "remove_bg", "tolerance": tolerance, **info})
+    if steps["trim"]:
+        out, box = ai.trim_to_content(out, padding)
+        applied.append({"step": "trim", "box": box, "padding": padding})
+    if steps["defringe"]:
+        out = ai.defringe(out)
+        applied.append({"step": "defringe"})
+    if steps["outline"]:
+        line = (style.get("painted_2d") or {}).get("line") or {}
+        if line.get("enabled", True) and line.get("width_px", 0) > 0:
+            out = ai.add_outline(out, line["width_px"], line.get("color", "#000000"))
+            applied.append({"step": "outline", "width_px": line["width_px"], "color": line.get("color")})
+    max_size = min([pr["texture"].get("max_size") or 10**9 for pr in profs.values()] or [0]) or None
+    mult = max([pr["texture"].get("multiple_of", 1) for pr in profs.values()] or [1])
+    if max_size == 10**9:
+        max_size = None
+    target = ai.fit_size(out.width, out.height, max_size, mult, size) if (size or max_size or mult > 1) \
+        else out.size
+    if target != out.size:
+        out = ai.resize_smooth(out, target)
+        applied.append({"step": "resize", "size": list(target), "filter": "lanczos"})
+    sizes = ai.profile_sizes(profs, *out.size) if profs else {}
+    if not applied:
+        data, ext = src.read_bytes(), {"png": ".png", "jpeg": ".jpg", "webp": ".webp"}[fmt]
+    else:
+        import io
+        buf = io.BytesIO()
+        out.save(buf, "PNG")
+        data, ext = buf.getvalue(), ".png"
+    spec = {"kind": "art_import", "source_file": src.name, "source_sha256": src_hash, "source": source,
+            "source_size": list(im.size), "steps": applied, "profile_sizes": sizes}
+    e = p.commit_generation(
+        asset_id=asset_id, type=rtype, spec=spec, master=data, master_ext=ext, preview=data,
+        preview_ext=ext, category="wallpaper" if wallpaper else rtype, description=description,
+        tags=tags, dimensions={"width": out.width, "height": out.height}, license=license, notes=source,
+        source_url=source if source.startswith("http") else "", overwrite=overwrite,
+        revision_note=f"art_import {src.name} sha256:{src_hash[:12]} steps: "
+                      + (", ".join(s["step"] for s in applied) or "none"))
+    return {"asset_id": e.id, "revision": e.current_revision, "master": e.master, "preview": e.preview,
+            "size": [out.width, out.height], "steps": [s["step"] for s in applied],
+            "source_sha256": src_hash, "profile_sizes": sizes, "needs_review": e.needs_review}

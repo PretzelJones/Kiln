@@ -878,6 +878,24 @@ def image_register(asset_id: str, file_path: str, type: str = "background", tags
                  description, source, category, license, copy_to_library, overwrite)
 
 
+@mcp.tool()
+@_tracked
+def art_import(asset_id: str, file_path: str, type: str = "sprite", remove_bg: bool | None = None,
+               bg_color: str | None = None, tolerance: int = 24, trim: bool | None = None, padding: int = 0,
+               defringe: bool | None = None, outline: bool | None = None, profiles: list[str] | None = None,
+               size: int | None = None, tags: list[str] | None = None, description: str = "",
+               source: str = "", license: str = "proprietary", overwrite: bool = False,
+               style: str | None = None, project: str | None = None) -> dict:
+    """Import smooth (non-pixel) art: matte out the background (flood fill from edges, soft edge),
+    trim+padding, de-fringe, optional outline in the style's painted_2d line, Lanczos resize to
+    size (longest side) and the given export profiles' limits. Steps default on for sprite/ui and
+    off for other types; type=wallpaper (stored as background) is imported as is. Records source
+    hash and steps in history. Refused for pixel styles."""
+    return _wrap(media.art_import, _project(style, project), asset_id, file_path, type, remove_bg,
+                 bg_color, tolerance, trim, padding, defringe, outline, profiles, size, tags, description,
+                 source, license, overwrite)
+
+
 # ---- 3D (Blender, headless) ----------------------------------------------------------------
 
 @mcp.tool()
