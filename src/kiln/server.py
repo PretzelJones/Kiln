@@ -69,6 +69,11 @@ FilterQuality.None; Godot nearest texture filter)."""
 
 mcp = MCPServer("kiln", instructions=KILN_INSTRUCTIONS)
 
+# Tools that may return a dict plus a preview image. The annotation must name Image: a bare `list` makes
+# the MCP layer try to serialise the Image as structured data and the call fails.
+ImgOut = list[dict | Image]
+_mcp_tool = mcp.tool
+
 
 def _project(style: str | None = None, project: str | None = None) -> Project:
     p = _wrap(Project.named, project)  # re-reads KILN_ROOT each call; None = the default project
@@ -88,11 +93,45 @@ def _summary(e: AssetEntry) -> dict[str, Any]:
     }
 
 
+def _err_text(exc: BaseException) -> str:
+    """`Type: message`, one line, no traceback. The MCP layer hides the text of non-ToolError exceptions."""
+    msg = " ".join(str(exc).split())[:600]
+    return f"{type(exc).__name__}: {msg}" if msg else type(exc).__name__
+
+
+def _safe_tool(*targs, **tkw):
+    """mcp.tool() that turns any exception into a ToolError carrying the real error text."""
+    reg = _mcp_tool(*targs, **tkw)
+
+    def deco(fn):
+        @functools.wraps(fn)
+        def guarded(*a, **k):
+            try:
+                return fn(*a, **k)
+            except ToolError:
+                raise
+            except KilnError as exc:
+                raise ToolError(str(exc)) from exc
+            except Exception as exc:
+                raise ToolError(_err_text(exc)) from exc
+
+        return reg(guarded)
+
+    return deco
+
+
+mcp.tool = _safe_tool  # type: ignore[method-assign]
+
+
 def _wrap(fn, *args, **kwargs):
     try:
         return fn(*args, **kwargs)
     except KilnError as exc:
         raise ToolError(str(exc)) from exc
+    except ToolError:
+        raise
+    except Exception as exc:
+        raise ToolError(_err_text(exc)) from exc
 
 
 def _tracked(fn):
@@ -161,14 +200,14 @@ def _limited(fn):
                inspect.Parameter("override", inspect.Parameter.KEYWORD_ONLY, default=False, annotation=bool)]
     ann = sig.return_annotation
     wrapper.__signature__ = sig.replace(parameters=params, return_annotation=(
-        dict if ann is dict else (list | dict if ann is list else ann)))
+        ImgOut | dict if ann in ("ImgOut", ImgOut) else ann))  # a STOP result is a plain dict
     return wrapper
 
 
 @mcp.tool()
 def kiln_help(topic: str = "overview") -> str:
     """Short briefing on what Kiln does and how to work with it. topic: overview | requests | tools |
-    limits | roles. Call it once when you first work with Kiln; each topic is about 150 words."""
+    limits | roles | styles. Call it once when you first work with Kiln; each topic is about 150 words."""
     return kiln_help_text.get(topic)
 
 
@@ -350,7 +389,7 @@ def review_apply(notes: str | dict, project: str | None = None) -> dict:
 
 # ---- image module ----------------------------------------------------------------
 
-def _with_image(res: dict) -> list:
+def _with_image(res: dict) -> ImgOut:
     data = res.pop("_png", None)
     if data:
         res.setdefault("est_image_tokens", review_mod.png_tokens(data))
@@ -378,7 +417,10 @@ def style_create(name: str, guide: str, settings: str | dict, review: list[str],
     words, becomes guide.md). settings: style.json v2 sections, e.g. {"pixel": {"palette":
     {"colors": [...]}, "pixel_scale": 1, "outline": {...}, "light_direction": "top_left"},
     "audio": {...}, "3d": {...}} (pixel, painted_2d, 3d, audio; optional "kind"). review: 1-20
-    short criteria strings critics check. Refuses to replace an existing style unless overwrite=true."""
+    short criteria strings critics check. Refuses to replace an existing style unless overwrite=true.
+    3d example: {"3d": {"palette": {"wood": "#ab5236"}, "units": "meters", "up_axis": "Y",
+    "shading": {"mode": "flat"}, "segments": {"cylinder": 12}, "bevel": {"width": 0.02, "segments": 2},
+    "texture": {"approach": "palette"}, "poly_budgets": {"prop": 800}}}"""
     return _wrap(style_lib.create, Project.named(None).styles_dir, name, guide, settings, review, overwrite)
 
 
@@ -444,7 +486,7 @@ def sprite_from_image(
     overwrite: bool = False,
     style: str | None = None,
     project: str | None = None,
-) -> list:
+) -> ImgOut:
     """Convert any picture into a clean pixel-art sprite in the project style: removes a plain
     background (or keeps the alpha channel), crops to the subject, downscales to width x height
     (height defaults to the picture's aspect), snaps every pixel to the style.json palette and
@@ -479,7 +521,7 @@ def sprite_revise(asset_id: str, source: str | dict | list | None = None, note: 
 @mcp.tool()
 @_tracked
 def sprite_preview(asset_id: str, project: str | None = None, display_px: int | None = None,
-                   image: bool = True) -> list:
+                   image: bool = True) -> ImgOut:
     """Regenerate and return the preview: frames at 8x nearest-neighbour on light, dark and
     checkerboard, plus a 1x/2x row; animated sprites also get previews/<id>.anim.gif and
     previews/<id>.strip.png. Tilesets show 3x3 repeats; backgrounds a composite + layers +
@@ -631,7 +673,7 @@ def sfx_variations(asset_id: str, count: int = 4, pitch_semitones: float = 1.0,
 
 @mcp.tool()
 @_tracked
-def sfx_analyze(asset_id: str, project: str | None = None) -> list:
+def sfx_analyze(asset_id: str, project: str | None = None) -> ImgOut:
     """Waveform + spectrogram PNG and numbers for an sfx: duration, peak, true peak, RMS, LUFS,
     spectral centroid/rolloff, low-end ratio, clipping, clicks, endpoint amplitude, DC offset,
     plus warnings. Also refreshes the OGG export."""
@@ -739,7 +781,7 @@ def music_compose(
 
 @mcp.tool()
 @_tracked
-def music_render(asset_id: str, project: str | None = None) -> list:
+def music_render(asset_id: str, project: str | None = None) -> ImgOut:
     """Render the current MIDI with FluidSynth (MuseScore_General soundfont) to a seamless loop:
     exports/music/<id>.wav (16-bit) and .ogg, exactly loop-length; an intro file too if the loop
     starts after bar 0. Mastered to style.json music_loudness_target_lufs with a circular
@@ -794,7 +836,7 @@ def library_index(project: str | None = None) -> dict:
 
 
 @mcp.tool()
-def library_find(description: str, type: str | None = None, limit: int = 12, project: str | None = None) -> list:
+def library_find(description: str, type: str | None = None, limit: int = 12, project: str | None = None) -> ImgOut:
     """Search the library index (e.g. 'coin pickup sound', '16x16 grass tile') and return the
     best matching files with a contact sheet of them to look at. type narrows to one asset type
     (sprite, tile, ui, background, texture, sfx, music, model, vector)."""
@@ -812,7 +854,7 @@ def library_use(
     description: str = "",
     overwrite: bool = False,
     project: str | None = None,
-) -> list:
+) -> ImgOut:
     """Use a library file. mode='reference': style inspiration only for an original asset
     (logged in library.json, nothing added to the game). mode='import': copy it into the game
     as a normal asset (sfx are loudness-matched to style.json; the untouched original is kept)
@@ -930,7 +972,7 @@ def model_create(
     tile: int | None = None, image: bool = True, display_px: int | None = None,
     closeup_part: str | None = None,
     tier: str | None = None,
-) -> list:
+) -> ImgOut:
     """Build a 3D model by running a bpy script in headless Blender. Saves a .blend master and a
     glTF (.glb, Y-up) next to it, runs model_check and renders the preview sheet (8-angle
     turntable + top view in solid, wireframe and textured modes) shown in the result.
@@ -983,7 +1025,7 @@ def model_revise(asset_id: str, script: str | None = None, note: str = "", worke
                  review: str | None = None, views: list[str | dict] | None = None,
                  render: str | None = None, tile: int | None = None, image: bool = True,
                  display_px: int | None = None, closeup_part: str | None = None,
-                 tier: str | None = None) -> list:
+                 tier: str | None = None) -> ImgOut:
     """New revision (same seed) from a full replacement script, or edits: [{find, replace, count?}]
     patching the stored script (each find must match exactly count times, default 1). Pass exactly
     one. Bakes, rigs and LODs applied earlier are re-applied automatically, in order.
@@ -1026,7 +1068,7 @@ def model_preview(asset_id: str, textured_engine: str = "eevee", size: int = 256
                   only_parts: list[str] | None = None,
                   review: str | None = None, views: list[str | dict] | None = None,
                   render: str | None = None, tile: int | None = None, image: bool = True,
-                  display_px: int | None = None, closeup_part: str | None = None) -> list:
+                  display_px: int | None = None, closeup_part: str | None = None) -> ImgOut:
     """Re-render the preview sheet: turntable from 8 angles + top view in solid, wireframe and
     textured modes (+ animation strips if rigged). textured_engine: eevee (default), cycles
     (final quality; sent to a remote worker from workers.json if one is enabled), workbench.
@@ -1048,7 +1090,7 @@ def model_preview(asset_id: str, textured_engine: str = "eevee", size: int = 256
 @mcp.tool()
 @_tracked
 def reference_compare(reference: str, asset_id: str, tile: int = 192, image: bool = True,
-                      worker: str = "auto", project: str | None = None) -> list:
+                      worker: str = "auto", project: str | None = None) -> ImgOut:
     """Reference image (image asset id, or file path) beside the closest render of an asset, saved
     to previews/<id>.refcompare.png. Models: the clay view (front, right, back, left, three_quarter,
     three_quarter_left, top) with the best silhouette IoU (bbox-normalised masks); 2D: the asset
@@ -1079,7 +1121,7 @@ def texture_bake(asset_id: str, maps: list[str] | None = None, size: int = 512,
                  review: str | None = None, views: list[str | dict] | None = None,
                  render: str | None = None, tile: int | None = None, image: bool = True,
                  display_px: int | None = None, closeup_part: str | None = None,
-                 per_material: bool = False) -> list:
+                 per_material: bool = False) -> ImgOut:
     """Bake base_color, normal, roughness and ao maps (optional: emission, kept in GLB/USDZ) with
     Cycles (GPU if available) and replace each object's materials with one baked material (AO
     wired for glTF). per_material=true: no combined atlas; one texture set (own UVs, size) per material. inputs feed image-module
@@ -1126,7 +1168,7 @@ def video_render(
 def lod_generate(asset_id: str, levels: list[float] | None = None, project: str | None = None,
                  review: str | None = None, views: list[str | dict] | None = None,
                  render: str | None = None, tile: int | None = None, image: bool = True,
-                 display_px: int | None = None, closeup_part: str | None = None) -> list:
+                 display_px: int | None = None, closeup_part: str | None = None) -> ImgOut:
     """Decimated LODs (ratios, default [0.5, 0.25]) exported as lod_N.glb next to the model,
     with triangle counts. Review image params: see model_preview."""
     rv = _review(review, views, render, tile, image, display_px, closeup_part)
@@ -1140,7 +1182,7 @@ def rig_basic(asset_id: str, type: str, animations: list[str] | None = None,
               hinge_side: str = "back", project: str | None = None,
               review: str | None = None, views: list[str | dict] | None = None,
               render: str | None = None, tile: int | None = None, image: bool = True,
-              display_px: int | None = None, closeup_part: str | None = None) -> list:
+              display_px: int | None = None, closeup_part: str | None = None) -> ImgOut:
     """Add a simple armature and keyframed actions (exported in the glTF).
     type: hinge (a part named lid/door, or `part`, rotates on its back edge; open/close) |
     spin (spin, idle) | biped (auto-weighted simple skeleton; idle, walk) | static (idle).

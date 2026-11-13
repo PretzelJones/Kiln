@@ -330,3 +330,69 @@ def test_scripts_require_root(tmp_path):
         r = subprocess.run([sys.executable, str(Path(__file__).parent.parent / "scripts" / s)],
                            env=env, capture_output=True, text=True)
         assert r.returncode != 0 and "KILN_ROOT" in r.stderr
+
+
+# ---- F1: failures carry the real text; list-with-image goes through the MCP conversion ------------
+
+def test_unexpected_exception_text_is_returned(root, monkeypatch):
+    from kiln import style_lib
+
+    def boom(*a, **k):
+        raise KeyError("palette")
+
+    monkeypatch.setattr(style_lib, "create", boom)
+    r = call("style_create", {"name": "x", "guide": "g", "settings": {}, "review": ["a"]})
+    assert r.is_error
+    assert "KeyError" in r.content[0].text and "palette" in r.content[0].text
+
+
+def test_style_create_error_has_schema_hint_and_list_palette(root):
+    r = call("style_create", {"name": "x", "guide": "g", "review": ["a"],
+                              "settings": {"3d": {"palette": 5}}})
+    assert r.is_error and "palette" in r.content[0].text and "{name:" in r.content[0].text
+    ok = call("style_create", {"name": "y", "guide": "g", "review": ["a"],
+                               "settings": {"3d": {"palette": ["#112233", ["red", "#ff0000"]]}}})
+    assert not ok.is_error, ok.content[0].text
+    from kiln.project import Project
+    st = json.loads(next((Project.named(None).styles_dir / "y").glob("style.json")).read_text())
+    assert st["3d"]["palette"] == {"color_1": "#112233", "red": "#ff0000"}
+
+
+def test_image_result_survives_mcp_conversion(root, monkeypatch):
+    from kiln import server
+    from mcp.server.mcpserver import Image
+
+    @server.mcp.tool()
+    @server._tracked
+    def _f1_probe(project: str | None = None) -> server.ImgOut:
+        """probe"""
+        import io
+        from PIL import Image as PI
+        buf = io.BytesIO()
+        PI.new("RGBA", (4, 4)).save(buf, "PNG")
+        return server._with_image({"asset_id": "zz", "_png": buf.getvalue()})
+
+    try:
+        r = call("_f1_probe")
+        assert not r.is_error, r.content[0].text
+        assert [c.type for c in r.content] == ["text", "image"]
+    finally:
+        server.mcp.remove_tool("_f1_probe")
+
+
+import os
+import shutil
+
+_blender = pytest.mark.skipif(not (os.environ.get("KILN_BLENDER") or shutil.which("blender")),
+                              reason="needs Blender")
+
+
+@_blender
+def test_model_preview_rough_image_via_mcp(root):
+    assert not call("project_init", {"name": "pj"}).is_error
+    r = call("model_create", {"asset_id": "crate", "seed": 1, "review": "rough", "image": False,
+                              "script": 'k.box("crate", (0.8, 0.8, 0.8), bevel=0.02, material=k.mat("wood", "#ab5236"))'})
+    assert not r.is_error, r.content[0].text
+    r = call("model_preview", {"asset_id": "crate", "review": "rough"})
+    assert not r.is_error, r.content[0].text
+    assert [c.type for c in r.content] == ["text", "image"]

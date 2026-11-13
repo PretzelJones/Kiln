@@ -117,6 +117,29 @@ def list_styles(root: Path, name: str = "") -> list[dict[str, Any]]:
     return out
 
 
+SCHEMA_HINT = ("Expected 3d section: {\"palette\": {name: \"#rrggbb\"}, \"units\": \"meters\", \"up_axis\": \"Y\"|\"Z\", "
+               "\"shading\": {\"mode\": \"flat\"|\"smooth\"|\"auto\"}, \"segments\": {..}, \"bevel\": {\"width\", \"segments\"}, "
+               "\"texture\": {\"approach\": \"palette\"|\"atlas\"|\"per_material\"}, \"poly_budgets\": {category: int}}. "
+               "A palette list of '#hex' or [name, '#hex'] is accepted.")
+
+
+def _norm_palette_3d(settings: dict[str, Any]) -> dict[str, Any]:
+    """3d.palette given as a list of '#hex' / [name, '#hex'] -> {name: '#hex'} (bare hex = color_N)."""
+    t = settings.get("3d")
+    pal = t.get("palette") if isinstance(t, dict) else None
+    if not isinstance(pal, (list, tuple)):
+        return settings
+    out: dict[str, str] = {}
+    for i, c in enumerate(pal, 1):
+        if isinstance(c, (list, tuple)) and len(c) == 2:
+            out[str(c[0])] = str(c[1]).strip()
+        elif isinstance(c, str):
+            out[f"color_{i}"] = c.strip()
+        else:
+            raise KilnError(f"3d.palette item {i} must be '#hex' or [name, '#hex'], got {c!r}. {SCHEMA_HINT}")
+    return {**settings, "3d": {**t, "palette": out}}
+
+
 def create(root: Path, name: str, guide: str, settings: Any, review: Any,
            overwrite: bool = False) -> dict[str, Any]:
     validate_name(name, "style name")
@@ -133,11 +156,19 @@ def create(root: Path, name: str, guide: str, settings: Any, review: Any,
     existed = (root / name / "style.json").exists()
     if existed and not overwrite:
         raise CollisionError(f"Style {name!r} already exists; pass overwrite=true to replace it.")
-    st = style_mod.normalize_style({"version": 2, **settings})
-    st = {**st, "name": name, "project": name, "review": review}
-    if "kind" not in settings:
-        st["kind"] = style_mod.derive_kind(st)
-    style_mod.validate_style(st)  # also checks review
+    try:
+        settings = _norm_palette_3d(settings)
+        st = style_mod.normalize_style({"version": 2, **settings})
+        st = {**st, "name": name, "project": name, "review": review}
+        if "kind" not in settings:
+            st["kind"] = style_mod.derive_kind(st)
+        style_mod.validate_style(st)  # also checks review
+    except KilnError as exc:
+        if "Expected 3d section" in str(exc):
+            raise
+        raise KilnError(f"{exc} {SCHEMA_HINT}") from exc
+    except (TypeError, AttributeError, KeyError, ValueError) as exc:
+        raise KilnError(f"Invalid settings ({type(exc).__name__}: {exc}). {SCHEMA_HINT}") from exc
     _write(root, name, guide, st)
     return {"name": name, "path": str(root / name), "kind": st["kind"],
             "guide_words": len(guide.split()), "overwritten": existed}

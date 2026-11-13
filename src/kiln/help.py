@@ -5,7 +5,7 @@ TOPICS: dict[str, str] = {
 music; 3D models (Blender); animations and videos. It only makes what is asked, and new assets stay needs_review \
 until Sean approves them. Browse: http://kiln.pattywagon.lan:47655 (Approve/Reject buttons, Copy ID). Fetch: \
 asset_pull via kiln-pull.
-Topics: requests | tiers | tools | roles | limits.""",
+Topics: requests | tiers | tools | styles | roles | limits.""",
     "requests": """Request form: project, what (type, id, job in the app), style, tier, reference, size on screen, \
 export profile, animation, sound. Ask for anything missing in ONE message; Kiln replies with a cost estimate (tier, \
 expected revisions, image/token cost) before building.
@@ -25,6 +25,10 @@ sample_*. 3D: model_create/revise/preview/check, reference_compare, texture_bake
 video_render; parts: part_save/list/use. Records: animation_register, video_register. Library: library_*. \
 Delivery: export, export_profiles, asset_pull. Management: asset_list/info/revert/delete, project_status, \
 credits_export, style_list/create, config_get/set. Small changes: revise with `edits` or `part`, not a full script.""",
+    "styles": """Shared styles: style_list, style_create (docstring has the 3d example). Sections pixel, painted_2d, 3d, \
+audio. 3d.palette is a {name: '#rrggbb'} mapping (a list of '#hex' or [name, '#hex'] is converted; bare hex becomes \
+color_1..). Other 3d keys: units (meters), up_axis, shading, segments, bevel, texture, poly_budgets. Errors repeat the \
+schema. Create tools take `style` or use the project default.""",
     "roles": """config_get shows model/effort for builder and critic per tier (default claude-sonnet-5-5 / medium); \
 pass them as the Agent tool's model/effort. config_set changes them; Kiln only stores them.""",
     "limits": """Kiln cannot hear: sound is judged from measurements and Sean must audition it. Art comes from code or a \
