@@ -2,7 +2,8 @@
 
 The user script runs with these globals:
     W, H, FRAMES, SEED, PALETTE (list of '#rrggbb'), rng (random.Random(SEED)),
-    Image, ImageDraw, ImageFilter, ImageChops, math, new_canvas() -> blank RGBA WxH
+    Image, ImageDraw, ImageFilter, ImageChops, math, new_canvas() -> blank RGBA WxH,
+    svg_image(svg_str) -> RGBA Image (WxH), wobble, stroke_poly, ink_filter (see svg_ink.py)
 and must either
     define render(i) -> PIL.Image   (called once per frame), or
     set result = PIL.Image | list[PIL.Image]
@@ -20,6 +21,12 @@ import math  # noqa: E402
 import random  # noqa: E402
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter  # noqa: E402
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import io  # noqa: E402
+
+import resvg_py  # noqa: E402,F401  (load the native module before the audit hook)
+import svg_ink  # noqa: E402
 
 
 _BLOCKED_EVENTS = ("subprocess.Popen", "os.system", "os.exec", "os.posix_spawn", "os.spawn",
@@ -55,12 +62,18 @@ def main(work: str) -> None:
     os.chdir(work)
     job = json.load(open("job.json"))
     W, H, N = job["width"], job["height"], job["frames"]
+    def svg_image(svg):
+        png = resvg_py.svg_to_bytes(svg_string=svg, width=W, height=H, skip_system_fonts=False)
+        return Image.open(io.BytesIO(bytes(png))).convert("RGBA")
+
     g = {
         "__name__": "__kiln_script__",
         "W": W, "H": H, "FRAMES": N, "SEED": job["seed"], "PALETTE": job["palette"],
         "rng": random.Random(job["seed"]),
         "Image": Image, "ImageDraw": ImageDraw, "ImageFilter": ImageFilter,
         "ImageChops": ImageChops, "math": math,
+        "svg_image": svg_image, "wobble": svg_ink.wobble, "stroke_poly": svg_ink.stroke_poly,
+        "ink_filter": svg_ink.ink_filter,
         "new_canvas": lambda: Image.new("RGBA", (W, H), (0, 0, 0, 0)),
     }
     random.seed(job["seed"])

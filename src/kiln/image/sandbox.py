@@ -25,9 +25,9 @@ from PIL import Image
 
 from ..util import KilnError
 
-DEFAULT_TIMEOUT_S = 10.0
-CPU_LIMIT_S = 20
-MAX_OUTPUT_BYTES = 64 * 1024 * 1024
+DEFAULT_TIMEOUT_S = 30.0
+CPU_LIMIT_S = 45
+MAX_OUTPUT_BYTES = 256 * 1024 * 1024
 RUNNER = Path(__file__).with_name("sandbox_runner.py")
 
 

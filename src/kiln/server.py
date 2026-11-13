@@ -422,9 +422,12 @@ def sprite_create(
         {"dx","dy"} offsets a layer. Shorthand: {"palette": {...}, "rows": [...]}.
     format="svg": source = SVG string, or list of SVG strings (one per frame); rendered with resvg
         at width x height. External hrefs are rejected.
-    format="pillow": source = Python script run in a sandbox (no network/files/subprocess, 10 s).
+    format="pillow": source = Python script run in a sandbox (no network/files/subprocess, 30 s).
         Globals: W, H, FRAMES, SEED, PALETTE, rng, Image, ImageDraw, ImageFilter, ImageChops, math,
-        new_canvas(). Define render(i) -> RGBA Image, or set result = Image | [Image].
+        new_canvas(). Inked look: svg_image(svg) renders an SVG string at WxH; stroke_poly(pts, widths,
+        wobble_amount, seed, fill) -> filled variable-width <path>; wobble(pts, amount, seed);
+        ink_filter(id) -> <defs> paper/ink texture, use filter="url(#ink)" on a <g>.
+        Define render(i) -> RGBA Image, or set result = Image | [Image].
     width/height are required for svg/pillow and checked for grid. Collisions are rejected unless
     overwrite=true (history is kept). After creating, view the preview PNG; run palette_check (pixel styles only).
     style: optional style name from style_list; default is the project's style.

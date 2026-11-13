@@ -412,3 +412,24 @@ def test_sprite_from_image_rejects_non_pixel(painted_proj):
     from kiln.image import convert
     with pytest.raises(KilnError, match="not pixel"):
         convert.sprite_from_image(painted_proj, asset_id="a", image="x.png", width=16)
+
+
+# ---- ink helpers (item 23) --------------------------------------------------------------
+
+def test_sandbox_limits_raised():
+    assert sandbox.DEFAULT_TIMEOUT_S == 30.0 and sandbox.CPU_LIMIT_S == 45
+    assert sandbox.MAX_OUTPUT_BYTES == 256 * 1024 * 1024
+
+
+def test_ink_svg_helpers_in_sandbox():
+    script = (
+        "pts = [(4, 28), (16, 6), (28, 28)]\n"
+        "body = stroke_poly(pts, [1, 6, 1], wobble_amount=0.5, seed=3, fill='#ff004d')\n"
+        "svg = ('<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"32\" height=\"32\">'\n"
+        "       + ink_filter('ink') + '<g filter=\"url(#ink)\">' + body + '</g></svg>')\n"
+        "result = svg_image(svg)\n"
+    )
+    img = sandbox.run_pillow_script(script, width=32, height=32, frames=1, seed=0, palette=[])[0]
+    assert img.getchannel("A").getbbox() is not None
+    a = sandbox.run_pillow_script(script, width=32, height=32, frames=1, seed=0, palette=[])[0]
+    assert list(a.getdata()) == list(img.getdata())  # deterministic
