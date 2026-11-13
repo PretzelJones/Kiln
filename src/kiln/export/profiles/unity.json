@@ -11,7 +11,7 @@
   "texture": {"max_size": 2048, "power_of_two": false, "multiple_of": 4, "mipmaps_2d": false, "mipmaps_3d": true},
   "image": {"format": "png", "scales": [1], "sidecar": "unity_meta", "pixels_per_unit": 32},
   "animation": {"format": "unity_sprite_sheet"},
-  "model": {"formats": ["fbx", "glb"]},
+  "model": {"formats": ["fbx", "glb"], "hero_budgets": {"prop_small": 2000, "prop": 8000, "character": 32000, "vehicle": 40000, "environment": 80000}},
   "audio": {"sfx": "wav", "music": "ogg", "loop_metadata": "json"},
   "ktx2": null
 }

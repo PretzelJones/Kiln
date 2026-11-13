@@ -223,6 +223,33 @@ def poly_budgets(style: dict[str, Any]) -> dict[str, Any]:
     return style_3d(style).get("poly_budgets", {})
 
 
+TIERS = ("simple", "hero")
+# Desktop hero budgets (~4x simple; built models use 63-95% of the simple budget). Mobile
+# profiles set their own, lower, numbers in the export profile (model.hero_budgets).
+DEFAULT_HERO_BUDGETS = {"prop_small": 2000, "prop": 8000, "character": 32000, "vehicle": 40000,
+                        "environment": 80000}
+
+
+def check_tier(tier: Any) -> str:
+    if tier not in TIERS:
+        raise KilnError(f"tier must be one of {list(TIERS)}, got {tier!r}.")
+    return tier
+
+
+def poly_budget(style: dict[str, Any], category: str, tier: str = "simple") -> int | None:
+    """Triangle budget for a category and tier. A style budget may be an int (simple) or
+    {"simple": n, "hero": n}; hero falls back to DEFAULT_HERO_BUDGETS, then 4x simple."""
+    b = poly_budgets(style)
+    v = b.get(category, b.get("prop"))
+    simple = v.get("simple") if isinstance(v, dict) else v
+    if tier != "hero":
+        return simple
+    if isinstance(v, dict) and v.get("hero"):
+        return v["hero"]
+    cat = category if category in b else "prop"
+    return DEFAULT_HERO_BUDGETS.get(cat) or (simple * 4 if simple else None)
+
+
 def _check_num(v: Any, label: str, lo: float, hi: float) -> None:
     if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
         raise KilnError(f"style.json {label} must be a number {lo}..{hi}, got {v!r}.")
@@ -280,6 +307,10 @@ def _validate_3d(t: dict[str, Any]) -> None:
     for k, v in t.get("poly_budgets", {}).items():
         if not isinstance(v, (int, dict)) or isinstance(v, bool):
             raise KilnError(f"style.json 3d.poly_budgets.{k} must be an integer (or a tier dict).")
+        if isinstance(v, dict) and (set(v) - set(TIERS) or any(
+                isinstance(n, bool) or not isinstance(n, int) or n < 1 for n in v.values())):
+            raise KilnError(f"style.json 3d.poly_budgets.{k} tier dict takes positive integers "
+                            f"for {list(TIERS)}.")
 
 
 def _validate_meta(st: dict[str, Any]) -> None:

@@ -11,7 +11,7 @@
   "texture": {"max_size": 4096, "power_of_two": false, "multiple_of": 1, "mipmaps_2d": false, "mipmaps_3d": true},
   "image": {"format": "xcassets", "scales": [1, 2, 3], "scale_filter": "nearest"},
   "animation": {"format": "spriteatlas"},
-  "model": {"formats": ["usdz"]},
+  "model": {"formats": ["usdz"], "hero_budgets": {"prop_small": 1000, "prop": 4000, "character": 16000, "vehicle": 20000, "environment": 40000}},
   "audio": {"sfx": "caf", "music": "m4a", "loop_metadata": "json"},
   "ktx2": null
 }

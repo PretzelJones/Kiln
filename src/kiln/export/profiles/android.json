@@ -7,7 +7,7 @@
   "texture": {"max_size": 4096, "power_of_two": false, "multiple_of": 1, "mipmaps_2d": false, "mipmaps_3d": true},
   "image": {"format": "android_res", "densities": {"mdpi": 1, "xhdpi": 2, "xxhdpi": 3, "xxxhdpi": 4}},
   "animation": {"format": "animation_list"},
-  "model": {"formats": ["glb"]},
+  "model": {"formats": ["glb"], "hero_budgets": {"prop_small": 1000, "prop": 4000, "character": 16000, "vehicle": 20000, "environment": 40000}},
   "audio": {"sfx": "ogg", "music": "ogg", "loop_metadata": "json"},
   "ktx2": null
 }

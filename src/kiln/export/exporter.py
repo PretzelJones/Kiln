@@ -459,10 +459,24 @@ def _audio_files(p: Project, e: AssetEntry, prof: dict, notes: list[str]) -> dic
     return files
 
 
+def _hero_budget_note(p: Project, e: AssetEntry, prof: dict, notes: list[str]) -> None:
+    """Warn when a hero model is over the profile's hero budget for its category."""
+    try:
+        tier = read_json(p.abs(e.source_spec)).get("tier", "simple")
+    except (OSError, ValueError, KeyError):
+        return
+    tris = (e.dimensions or {}).get("tris")
+    cap = (prof["model"].get("hero_budgets") or {}).get(e.category)
+    if tier == "hero" and tris and cap and tris > cap:
+        notes.append(f"{e.id}: hero model has {tris} triangles, over the {prof['name']} hero budget "
+                     f"of {cap} ({e.category}); make a LOD or slim it down.")
+
+
 def _model_files(p: Project, e: AssetEntry, prof: dict, notes: list[str]) -> dict[str, bytes]:
     files = {}
     base = prof["paths"].get("model") or f"{prof['paths']['assets']}/models"
     fmts = prof["model"]["formats"]
+    _hero_budget_note(p, e, prof, notes)
     glb = next((r for r in e.parts if r.endswith(f"/{e.id}.glb")), None)
     if e.master.endswith((".glb", ".gltf")) and not glb:
         glb = e.master

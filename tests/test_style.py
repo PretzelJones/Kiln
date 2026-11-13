@@ -167,3 +167,17 @@ def test_old_style_files_without_review_still_validate():
     S.validate_style(copy.deepcopy(V1))
     with pytest.raises(KilnError, match="review"):
         S.validate_style({**S.migrate_style_v1_to_v2(V1), "review": ["ok", 3]})
+
+
+def test_tier_budgets():
+    st = S.normalize_style(V1)
+    assert S.poly_budget(st, "prop") == 2000 and S.poly_budget(st, "prop", "hero") == 8000
+    assert S.poly_budget(st, "environment", "hero") == 80000
+    st["3d"]["poly_budgets"]["prop"] = {"simple": 1500, "hero": 5000}
+    S.validate_style(st)
+    assert S.poly_budget(st, "prop") == 1500 and S.poly_budget(st, "prop", "hero") == 5000
+    st["3d"]["poly_budgets"]["prop"] = {"epic": 1}
+    with pytest.raises(KilnError):
+        S.validate_style(st)
+    with pytest.raises(KilnError):
+        S.check_tier("epic")

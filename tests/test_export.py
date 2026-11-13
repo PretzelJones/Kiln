@@ -229,3 +229,21 @@ def test_pull_server_tools_are_read_only_text():
         assert f"def {tool}(" in src
     for writer in ("sprite_create", "model_create", "sfx_create", "asset_delete"):
         assert writer not in src
+
+
+def test_hero_budgets_in_profiles_and_note(proj):
+    hb = {n: exporter.load_profile(proj, n)["model"]["hero_budgets"]
+          for n in ("godot", "unity", "generic", "android", "ios_native")}
+    assert hb["godot"]["prop"] == 8000 and hb["android"]["prop"] < hb["godot"]["prop"]
+    assert all(set(v) == {"prop_small", "prop", "character", "vehicle", "environment"} for v in hb.values())
+    spec = proj.root / "spec.json"
+    spec.write_text(json.dumps({"tier": "hero"}))
+
+    class E:
+        id, category, source_spec, dimensions = "m", "prop", "spec.json", {"tris": 5000}
+    notes = []
+    exporter._hero_budget_note(proj, E, exporter.load_profile(proj, "android"), notes)
+    assert len(notes) == 1 and "4000" in notes[0]
+    notes.clear()
+    exporter._hero_budget_note(proj, E, exporter.load_profile(proj, "godot"), notes)
+    assert not notes

@@ -46,10 +46,11 @@ def _spec(p: Project, e: AssetEntry) -> dict:
     return json.loads(p.abs(e.source_spec).read_text())
 
 
-def _base_job(p: Project, category: str, seed: int) -> dict:
+def _base_job(p: Project, category: str, seed: int, tier: str = "simple") -> dict:
     st = _style(p)
     t3 = style_mod.style_3d(st)
-    return {"seed": seed, "category": category, "palette": style_mod.palette_3d(st),
+    return {"seed": seed, "category": category, "tier": tier,
+            "budget": style_mod.poly_budget(st, category, tier), "palette": style_mod.palette_3d(st),
             "palette_names": style_mod.palette_3d_names(st), "style3d": t3, "up_axis": t3.get("up_axis", "Y")}
 
 
@@ -249,7 +250,7 @@ def _commit(p: Project, *, asset_id: str, res: dict, job_dir: Path, spec: dict, 
     dims = {"tris": chk.get("tris"), "budget": chk.get("budget"),
             "dimensions_m": chk.get("dimensions_m"), "check_ok": chk.get("ok"),
             "issues": len(chk.get("issues", [])), "warnings": len(chk.get("warnings", [])),
-            "actions": chk.get("actions", []), "glb": gi, "blender": res.get("blender"),
+            "actions": chk.get("actions", []), "tier": chk.get("tier", "simple"), "glb": gi, "blender": res.get("blender"),
             "lods": (res.get("lod") or {}).get("levels")}
     e = p.commit_generation(
         asset_id=asset_id, type="model", spec=spec, master=(out / "model.blend").read_bytes(),
@@ -279,7 +280,7 @@ def _times(res: dict, entries: list[dict]) -> dict:
                        for e in entries]}
 
 
-CHECK_BRIEF = ("ok", "issues", "warnings", "tris", "budget", "category", "dimensions_m", "origin", "actions")
+CHECK_BRIEF = ("ok", "issues", "warnings", "tris", "budget", "tier", "category", "dimensions_m", "origin", "actions")
 GLB_BRIEF = ("valid", "bytes", "triangles", "materials", "images", "skins", "animations")
 
 
@@ -294,6 +295,10 @@ def _brief_glb(gi: dict) -> dict:
 
 def _parts_bytes(p: Project, e: AssetEntry, keep=lambda name: True) -> dict[str, bytes]:
     return {Path(r).name: p.abs(r).read_bytes() for r in e.parts if keep(Path(r).name)}
+
+
+def _tier(spec: dict) -> str:
+    return spec.get("tier", "simple")  # assets built before tiers are simple
 
 
 def _meta(e: AssetEntry) -> dict:
@@ -367,8 +372,12 @@ def _revise_parts(spec: dict, script, edits, part, add_part, remove_part
 def model_create(p: Project, *, asset_id: str, script: str | None = None, seed: int | None = None,
                  tags: list[str] | None = None, category: str = "prop", description: str = "",
                  overwrite: bool = False, textured_engine: str = "eevee",
-                 parts: dict[str, str] | None = None, rv: Review | None = None) -> dict[str, Any]:
+                 parts: dict[str, str] | None = None, rv: Review | None = None,
+                 tier: str | None = None) -> dict[str, Any]:
     validate_name(asset_id, "asset id")
+    if tier is None and overwrite and asset_id in p.load_manifest()["assets"]:
+        tier = _tier(_spec(p, _entry(p, asset_id)))  # keep the existing asset's tier
+    tier = style_mod.check_tier(tier or "simple")
     budgets = style_mod.poly_budgets(_style(p))
     if category not in budgets:
         raise KilnError(f"category must be one of the style.json poly budgets: {sorted(budgets)}.")
@@ -388,10 +397,10 @@ def model_create(p: Project, *, asset_id: str, script: str | None = None, seed: 
     job_dir = blender.new_job_dir()
     try:
         (job_dir / "model_script.py").write_text(build_script(parts))
-        job = {**_base_job(p, category, seed), "mode": "build", "script": "model_script.py",
+        job = {**_base_job(p, category, seed, tier), "mode": "build", "script": "model_script.py",
                "save": True, "check": True, "preview": _preview_cfg(textured_engine, rv=rv)}
         res = _run(p, job, job_dir)
-        spec = {"kind": "model", "script": script, "seed": seed, "category": category,
+        spec = {"kind": "model", "script": script, "seed": seed, "category": category, "tier": tier,
                 "ops": [], "note": "initial"}
         if set(parts) != {"main"}:
             spec["parts"] = parts
@@ -408,12 +417,15 @@ def model_create(p: Project, *, asset_id: str, script: str | None = None, seed: 
 def model_revise(p: Project, asset_id: str, script: str | None = None, note: str = "",
                  textured_engine: str = "eevee", worker: str = "auto",
                  edits: list | None = None, part: str | None = None, add_part: str | None = None,
-                 remove_part: str | None = None, rv: Review | None = None) -> dict[str, Any]:
+                 remove_part: str | None = None, rv: Review | None = None,
+                 tier: str | None = None) -> dict[str, Any]:
     """New script; previously applied bakes/rigs/LODs are re-applied on top, in order. A replayed
     bake is the slow part, so those revisions go to a render worker when one is enabled.
     part / add_part / remove_part change one named part (script/edits apply to that part only)."""
     e = _entry(p, asset_id)
     spec = _spec(p, e)
+    if tier is not None:
+        spec = {**spec, "tier": style_mod.check_tier(tier)}
     marks: dict[str, Any] = {}
     if part is None and add_part is None and remove_part is None:
         if spec.get("parts"):
@@ -435,7 +447,7 @@ def model_revise(p: Project, asset_id: str, script: str | None = None, note: str
     job_dir = blender.new_job_dir()
     try:
         (job_dir / "model_script.py").write_text(build_script(parts_run))
-        job = {**_base_job(p, spec["category"], spec["seed"]), "mode": "build",
+        job = {**_base_job(p, spec["category"], spec["seed"], _tier(spec)), "mode": "build",
                "script": "model_script.py", "save": True, "check": True,
                "preview": _preview_cfg(textured_engine, rv=rv)}
         _ops_job(p, job, job_dir, spec.get("ops", []))
@@ -461,7 +473,7 @@ def _derived(p: Project, asset_id: str, op: dict, note: str, keep=lambda n: Fals
     job_dir = blender.new_job_dir()
     try:
         shutil.copy2(p.abs(e.master), job_dir / "input.blend")
-        job = {**_base_job(p, spec["category"], spec["seed"]), "mode": "open",
+        job = {**_base_job(p, spec["category"], spec["seed"], _tier(spec)), "mode": "open",
                "blend_in": "input.blend", "save": True, "check": True,
                "preview": _preview_cfg(textured_engine, rv=rv)}
         _ops_job(p, job, job_dir, [op])
@@ -493,7 +505,7 @@ def model_preview(p: Project, asset_id: str, textured_engine: str = "eevee", siz
     job_dir = blender.new_job_dir()
     try:
         shutil.copy2(p.abs(e.master), job_dir / "input.blend")
-        job = {**_base_job(p, spec["category"], spec["seed"]), "mode": "open",
+        job = {**_base_job(p, spec["category"], spec["seed"], _tier(spec)), "mode": "open",
                "blend_in": "input.blend", "check": only_parts is None,
                "preview": _preview_cfg(textured_engine, size, rv)}
         if only_parts is not None:
@@ -528,7 +540,7 @@ def model_check(p: Project, asset_id: str, base: str | None = None, size: list |
     job_dir = blender.new_job_dir()
     try:
         shutil.copy2(p.abs(e.master), job_dir / "input.blend")
-        job = {**_base_job(p, spec["category"], spec["seed"]), "mode": "open",
+        job = {**_base_job(p, spec["category"], spec["seed"], _tier(spec)), "mode": "open",
                "blend_in": "input.blend", "check": True,
                "check_opts": {"base": base, "size": size, "size_tol": size_tol, "ignore": ignore}}
         if size is not None and len(size) != 3:

@@ -11,7 +11,7 @@
   "texture": {"max_size": 4096, "power_of_two": false, "multiple_of": 1, "mipmaps_2d": false, "mipmaps_3d": true},
   "image": {"format": "png", "scales": [1], "sidecar": "godot_import"},
   "animation": {"format": "godot_spriteframes", "fps": 10},
-  "model": {"formats": ["glb"]},
+  "model": {"formats": ["glb"], "hero_budgets": {"prop_small": 2000, "prop": 8000, "character": 32000, "vehicle": 40000, "environment": 80000}},
   "audio": {"sfx": "wav", "music": "ogg", "loop_metadata": "godot_import"},
   "ktx2": null
 }

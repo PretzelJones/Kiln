@@ -242,7 +242,7 @@ def run_check():
     style3d = JOB.get("style3d", {})
     category = JOB.get("category") or "prop"
     budgets = style3d.get("poly_budgets", {})
-    budget = budgets.get(category, budgets.get("prop"))
+    budget = JOB["budget"] if "budget" in JOB else budgets.get(category, budgets.get("prop"))
     texel_target = style3d.get("texel_density_px_per_m")
     issues, warnings, objs = [], [], []
     dg = bpy.context.evaluated_depsgraph_get()
@@ -365,7 +365,7 @@ def run_check():
     if budget is not None and total_tris > budget:
         issues.append(f"{total_tris} triangles exceeds the {category} budget of {budget}")
     return {"ok": not issues, "issues": issues, "warnings": warnings, "tris": total_tris,
-            "budget": budget, "category": category, "dimensions_m": dims,
+            "budget": budget, "category": category, "tier": JOB.get("tier", "simple"), "dimensions_m": dims,
             "up_axis": {"blender": "Z", "export": JOB.get("up_axis", "Y")}, "origin": origin,
             "objects": objs, "textures": textures,
             "actions": [a.name for a in bpy.data.actions]}

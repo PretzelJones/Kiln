@@ -109,6 +109,15 @@ def test_create_check_preview_and_log(proj):
 
 
 @needs_blender
+def test_hero_tier_budget_and_default(proj):
+    r = ops.model_create(proj, asset_id="hc", script=CRATE, category="prop", tier="hero")
+    assert r["check"]["tier"] == "hero" and r["check"]["budget"] == 8000
+    r = ops.model_create(proj, asset_id="sc", script=CRATE, category="prop")
+    assert r["check"]["tier"] == "simple" and r["check"]["budget"] == 2000
+    assert ops._spec(proj, ops._entry(proj, "hc"))["tier"] == "hero"
+
+
+@needs_blender
 def test_check_finds_problems(proj):
     r = ops.model_create(proj, asset_id="bad", script=BAD, category="prop_small")
     c = r["check"]

@@ -764,6 +764,7 @@ def model_create(
     review: str | None = None, views: list[str | dict] | None = None, render: str | None = None,
     tile: int | None = None, image: bool = True, display_px: int | None = None,
     closeup_part: str | None = None,
+    tier: str | None = None,
 ) -> list:
     """Build a 3D model by running a bpy script in headless Blender. Saves a .blend master and a
     glTF (.glb, Y-up) next to it, runs model_check and renders the preview sheet (8-angle
@@ -784,7 +785,8 @@ def model_create(
     Build with applied transforms, put the origin at the bottom-center of one root object, face
     the front toward -Y, and name moving parts ('lid', 'door') for rig_basic.
     category picks the style.json poly budget: prop_small | prop | character | vehicle |
-    environment.
+    environment. tier: "simple" (default) or "hero" (larger budget per category, see
+    style_mod.DEFAULT_HERO_BUDGETS; export profiles cap hero models, mobile lower).
     parts: instead of script, an ordered {name: script section}; run in order in one shared
     namespace, each tagged with its name so one part can later be revised (model_revise part=)
     or previewed alone (model_preview only_parts=) without resending the rest.
@@ -794,7 +796,7 @@ def model_create(
     rv = _review(review, views, render, tile, image, display_px, closeup_part)
     res = _wrap(m3d.model_create, _project(style, project), asset_id=asset_id, script=script, seed=seed,
                 tags=tags, category=category, description=description, overwrite=overwrite, parts=parts,
-                rv=rv)
+                rv=rv, tier=tier)
     return _with_image(res)
 
 
@@ -805,17 +807,19 @@ def model_revise(asset_id: str, script: str | None = None, note: str = "", worke
                  remove_part: str | None = None,
                  review: str | None = None, views: list[str | dict] | None = None,
                  render: str | None = None, tile: int | None = None, image: bool = True,
-                 display_px: int | None = None, closeup_part: str | None = None) -> list:
+                 display_px: int | None = None, closeup_part: str | None = None,
+                 tier: str | None = None) -> list:
     """New revision (same seed) from a full replacement script, or edits: [{find, replace, count?}]
     patching the stored script (each find must match exactly count times, default 1). Pass exactly
     one. Bakes, rigs and LODs applied earlier are re-applied automatically, in order.
     Part models: pass part=<name> (script/edits then change only that part), or add_part=<name>
     with its script (appended last), or remove_part=<name>. A plain script model is part "main".
+    tier: "simple" (default) or "hero" (bigger poly budget); omit to keep the asset's tier.
     Review image params: see model_preview."""
     rv = _review(review, views, render, tile, image, display_px, closeup_part)
     return _with_image(_wrap(m3d.model_revise, _project(project=project), asset_id, script, note,
                              worker=worker, edits=edits, part=part, add_part=add_part,
-                             remove_part=remove_part, rv=rv))
+                             remove_part=remove_part, rv=rv, tier=tier))
 
 
 @mcp.tool()
