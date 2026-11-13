@@ -1,60 +1,39 @@
 # Kiln
 
-## Asset review loop (required)
+Workflow rules live only here. Pulling assets into a game project: see `kiln_help` / KILN_INSTRUCTIONS.
 
-After every `sprite_create`, `sprite_revise`, `tileset_create` or `background_create`:
+## Requests
+- Form: project, what, style, tier, reference, size on screen, export profile, animation, sound. Style resolves request > project default > ask; never guess. Ask for anything missing in ONE message, then give a cost estimate (tier, expected revisions, image/token cost from the presets).
+- Hero assets: show an early `rough` version and wait for OK before detailed work, unless the request skips the checkpoint.
+- Report format: **Result** (final preview, check output) / **Open issues** / **Tokens** (`tokens_total`).
+- No extras (video, emitter, sway, extra renders) unless asked. Batch requests; brief replies.
 
-1. Open the preview PNG (`previews/<asset_id>.png`) and look at it.
-2. Run `palette_check` on the asset.
-3. Critique, concretely:
-   - **Silhouette**: reads clearly as a solid shape on light, dark and checker backgrounds.
-   - **Readability at 1x**: the 1x/2x row still communicates the subject.
-   - **Palette**: only `style.json` colors, no stray semi-transparent pixels, outline per the style rules.
-   - **Light direction**: highlights and shadows match `style.json` `light_direction`.
-   - **Consistency**: matches existing assets in scale, outline weight and shading (use `compare` when related assets exist).
-4. If anything fails, `sprite_revise` with a `note` saying what changed, then repeat from step 1.
-5. Revise at most 3 times, then report to the user: final preview, `palette_check` result, and any issues left open.
+## Tiers and budgets
+- Every model is tier `simple` or `hero`. Code caps: revisions 3 / 6; tokens 40000 / 150000. Hero poly budget ~4x simple (2x mobile).
+- A revise returning `{"status":"STOP"}` (cap, budget, or two revisions in a row with `improved=false`): stop and ask the requester; `override=true` only if they say so.
+- Review presets (`review`): `rough` (3 clay views, ~106 image tokens), `detail` (~269), `closeup` with `closeup_part` (~295), `in_app` (~22). `image:false` for none. Report spend via `tokens`.
+- Roles: `config_get` gives builder/critic model and effort per tier; pass them to the Agent tool. Run each build in a fresh helper with a self-contained brief (`docs/helper_brief.md`).
+- Revise with `edits` or `part` for small changes; full `script` only for big rewrites.
 
-## Sound review loop (required)
+## 3D build loop
+1. Hero builds go in stages: main forms (`rough`), features (`detail`), details (`closeup`). Fix each stage first. Simple builds: one pass.
+2. With a reference, write a feature checklist first. Check every item each round; match the reference's features closely.
+3. Read `model_check` (use `base=` and `size=` when given) and view the preview. Fix flagged issues and anything off.
+4. Independent critic: a fresh helper that sees only the reference, checklist, the style's review criteria and the review images, never the script or builder notes. It returns a verdict and a short ranked problem list; fix the top item first. Run after each hero stage and once at the end of a simple build.
+5. Palette names from the style; shape guidance comes from the style.
 
-You cannot hear. After every `sfx_create`, `sfx_revise`, `sfx_variations`, `sample_process` or `music_render`:
+## Pixel 2D loop (pixel styles only)
+After `sprite_create/revise`, `tileset_create`, `background_create`: open `previews/<id>.png`, run `palette_check`, critique silhouette (light, dark, checker), 1x readability, palette, light direction, consistency. `sprite_revise` with a `note` until clean; then report.
 
-1. Open the analysis PNG (`previews/<asset_id>.png`) and read the metrics (`sfx_analyze` if needed).
-2. Check for:
-   - **Clipping**: `clipping_samples` > 0, or true peak above the `style.json` ceiling.
-   - **Clicks**: `clicks_s` not empty, `start_amp`/`end_amp` above 0.01, or vertical broadband lines in the spectrogram.
-   - **Wrong length**: `duration_s` doesn't fit the sound's job (UI blips < 0.15 s, impacts < 0.4 s), or a length warning.
-   - **Muddy low end**: `low_end_ratio` high with a low spectral centroid, or energy piled up under 150 Hz that the sound doesn't need.
-   - **Loudness**: `lufs` more than 1 LU off the `style.json` target.
-3. Fix what you can see with `sfx_revise` (filters, envelopes, gains, layer timing) and a `note` saying what changed.
-4. Leave it marked `needs_review` (sfx tools always set it) and tell the user the sound is ready to audition, with any concerns. Only the user can approve how it sounds.
+## Non-pixel 2D loop
+After `art_import`, `image_register`, `rig_2d` or SVG work, view the full-size smooth preview and the `in_app` one. Check silhouette, readability at in-app size, clean edges and transparency, consistency with the style guide. Revise within the cap, then report. Do not message the Mac/Gemini session about `image_prompts` packs until Sean says.
 
-For music, also open the piano roll (`previews/<id>.png`) after `music_compose`, and the render analysis (`previews/<id>.render.png`) after `music_render`. Check `seam_ok`, the seam panel and the two-pass RMS panel for a loop-point jump, and check loudness against `style.json` `music_loudness_target_lufs`.
+## Sound loop
+You cannot hear. After `sfx_*`, `sample_process`, `music_render`, read the analysis PNG and metrics: clipping, clicks, length vs job, muddy low end, loudness vs `style.json`. For music check the piano roll, `seam_ok` and the seam panel. Fix with `sfx_revise` and a `note`. Everything stays `needs_review`; only Sean judges how it sounds.
 
-## Asset library (automation rules)
-
-- When the user asks for an asset, check the library first (`library_find`). If a CC0 file fits, `library_use` it: `import` to use it as is, or `import` then revise to adapt it. If nothing fits, generate an original (use `mode="reference"` for style inspiration when it helps).
-- If no downloaded pack fits, run `library_search` → `library_fetch` → `library_verify` → `library_index` → `library_find`, then continue without asking.
-- Never contact kenney.nl: its robots.txt disallows bots (and AI agents site-wide). Automatic fetching covers only Kenney's GitHub starter kits. Other Kenney packs come in through `library/inbox/`, which the user fills by hand. If the right pack is only on kenney.nl, name it and ask the user to drop it in the inbox, and generate an original in the meantime.
-- Only stop and ask the user about what you can't judge: how sounds actually sound, and final approval of the art style. Decide everything else yourself.
-- After every completed batch: run `credits_export`, then commit the asset project: `git -C kiln_project add -A && git -C kiln_project commit -m "<what the batch added>"`.
-
-## 3D model loop (required)
-
-After every `model_create`, `model_revise`, `texture_bake`, `lod_generate` or `rig_basic`:
-
-1. View the preview sheet (returned inline, also at `previews/<asset_id>.png`) and read the `model_check` output in the result.
-2. Fix what's wrong: check issues (flipped normals, non-manifold edges, over budget, bad scale or origin, unapplied transforms, missing UVs), plus anything that looks off in the sheet (silhouette, proportions, parts floating or intersecting, animation strips).
-3. `model_revise` with a `note`, at most 3 times, then report: preview sheet, check result, render times.
-
-Prefer low-poly, stylized or hard-surface designs that build well from code: boxes, cylinders, wedges, bevels, palette materials. Avoid organic sculpting. Build with the `k` helpers so transforms stay applied, put the origin at the bottom-center of a single root object, face the front toward -Y, and name moving parts (`lid`, `door`) for `rig_basic`.
-
-## Pulling assets into a game project (on another machine)
-
-When the user is working in a game project on a machine other than the Kiln Mac:
-
-1. Call `asset_pull(profile, since)` through the `kiln-pull` MCP server. Use the last `pulled_at` from the record file as `since` for incremental pulls.
-2. For each file: `mkdir -p` its target's folder (relative to the game project root the profile describes), then `curl -fsSL -o <target> "<url>"`.
-3. Verify each download: `shasum -a 256 <target>` must equal `sha256`. On a mismatch, delete that download and stop.
-4. Record every target you wrote, with its sha256, asset id and revision, in the payload's `record_file` (e.g. `.kiln/pulled_godot.json`).
-5. Never delete or overwrite files in the game project that Kiln did not create. Only files listed in the record are Kiln's. If a target path already exists and isn't in the record, skip it and tell the user.
+## Library
+- `library_find` first; `library_use` a CC0 fit (import, then revise to adapt). If none fits: `library_search` > `library_fetch` > `library_verify` > `library_index` > `library_find`, then continue.
+- Never contact kenney.nl. Other Kenney packs come via `library/inbox/`; name the pack and ask Sean to drop it in.
+- Approve/reject lives on the library page; `last_reject_note` comes back on revise. Only approved assets are example/part sources.
+- Never auto-convert pictures to sprites; wallpapers and photos stay full-size images.
+- Ask Sean only about sound quality and final style approval. After a batch run `credits_export`.
