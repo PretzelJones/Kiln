@@ -774,7 +774,9 @@ def model_create(
     (style.json 3d settings) and `k`, a helper module:
       k.mat(name, "#hex" | palette_index, roughness, metallic, emission=None)
       k.box(name, (x, y, z), location=(..), bevel=0.0, material=m)    # bottom at origin z
-      k.cylinder(name, radius, depth, vertices=12, location, axis="Z"|"X"|"Y", material)
+      k.cylinder(name, radius, depth, vertices=None, location, axis="Z"|"X"|"Y", material)
+      k.cone(...), k.sphere(name, radius, segments), k.torus(name, major, minor); k.smooth(obj, angle=30)
+      (segments, bevel segments and shading default from style 3d.segments/bevel/shading)
       k.wedge(name, (x, y, z), location, material); k.add_bevel(obj, width, segments)
       k.box_uv(obj, size); k.parent(child, parent); k.join([objs], name)
       k.origin_bottom(obj); k.origin_at(obj, point); k.image_material(name, png_path)

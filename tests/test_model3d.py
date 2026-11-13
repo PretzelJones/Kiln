@@ -339,3 +339,68 @@ def test_parts_model_patch_one_part_and_isolated_preview(proj):
     assert r3["check_ok"] is None and set(r3["model_parts"]) == {"base", "lid"}
     with pytest.raises(KilnError, match="only_parts"):
         ops.model_preview(proj, "chest", only_parts=["nope"])
+
+
+# ---- item 7: style-driven shape defaults and smooth shading ---------------------------------------
+
+def _load_kiln3d_stubbed(monkeypatch):
+    import importlib.util
+    import sys
+    from unittest import mock
+    for m in ("bpy", "bmesh", "mathutils"):
+        monkeypatch.setitem(sys.modules, m, mock.MagicMock())
+    spec = importlib.util.spec_from_file_location("kiln3d_stub", blender.HERE / "kiln3d.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_style_defaults_resolution(monkeypatch):
+    from kiln import style as style_mod
+    k3 = _load_kiln3d_stubbed(monkeypatch)
+    # no keys: today's behavior
+    assert k3.style_segments("cylinder", style={}) == 12 and k3.style_segments("sphere", style={}) == 12
+    assert k3.style_bevel_segments(style={}) == 1 and k3.style_shading({}) == ("flat", 30.0)
+    t3 = {"segments": {"cylinder": 24, "sphere": 16}, "bevel": {"segments": 3},
+          "shading": {"mode": "smooth", "angle_limit_deg": 45}}
+    assert k3.style_segments("cylinder", style=t3) == 24
+    assert k3.style_segments("sphere", style=t3) == 16
+    assert k3.style_segments("cone", style=t3) == 12      # key missing -> old default
+    assert k3.style_segments("torus", style=t3) == 24     # torus falls back to cylinder
+    assert k3.style_bevel_segments(style=t3) == 3
+    assert k3.style_shading(t3) == ("smooth", 45.0)
+    # default v2 style = today's behavior
+    d = style_mod.style_3d(style_mod.default_style("x"))
+    assert k3.style_segments("cylinder", style=d) == 12 and k3.style_shading(d)[0] == "flat"
+    assert k3.style_bevel_segments(style=d) == 1
+
+
+def test_style_3d_validation_accepts_shape_keys():
+    from kiln import style as style_mod
+    st = style_mod.default_style("x")
+    st["3d"]["shading"] = {"mode": "smooth", "angle_limit_deg": 40}
+    st["3d"]["segments"] = {"cylinder": 24, "sphere": 16}
+    style_mod.validate_style(st)
+
+
+SMOOTH = '''
+m = k.mat("m", 1)
+k.sphere("ball", radius=0.4, material=m)
+k.cylinder("post", radius=0.2, depth=1.0, location=(1.5, 0, 0), material=m)
+k.cylinder("post8", radius=0.2, depth=1.0, vertices=8, location=(3, 0, 0), material=m)
+'''
+
+
+@needs_blender
+def test_smooth_sphere_and_cylinder_from_style(proj):
+    st = proj.load_style()
+    st["3d"]["shading"] = {"mode": "smooth", "angle_limit_deg": 40}
+    st["3d"]["segments"] = {"cylinder": 24, "sphere": 16, "cone": 12}
+    proj.style_path.write_text(json.dumps(st))
+    r = ops.model_create(proj, asset_id="rounds", script=SMOOTH, category="prop", seed=1)
+    assert r["check"]["ok"]
+    objs = {o["name"]: o for o in ops.model_check(proj, "rounds")["objects"]}
+    assert objs["ball"]["verts"] == 2 + 16 * 7           # 16 segments, 8 rings
+    assert objs["post"]["verts"] == 48 and objs["post8"]["verts"] == 16
+    for n in ("ball", "post"):
+        assert objs[n]["smooth_faces"] == objs[n]["faces"] and objs[n]["flipped_faces"] == 0

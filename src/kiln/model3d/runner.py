@@ -230,7 +230,8 @@ def run_check():
         me.calc_loop_triangles()
         tris = len(me.loop_triangles)
         total_tris += tris
-        info = {"name": o.name, "tris": tris, "materials": [m.name for m in o.data.materials if m]}
+        info = {"name": o.name, "tris": tris, "verts": len(me.vertices), "faces": len(me.polygons),
+                "smooth_faces": sum(1 for q in me.polygons if q.use_smooth), "materials": [m.name for m in o.data.materials if m]}
         rot = o.rotation_euler if o.rotation_mode != "QUATERNION" else o.rotation_quaternion.to_euler()
         if any(abs(s - 1) > 1e-4 for s in o.scale):
             (issues if any(s < 0 for s in o.scale) else warnings).append(

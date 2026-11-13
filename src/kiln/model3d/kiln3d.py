@@ -6,6 +6,7 @@ Blender (exported Y up to glTF), and UVs on every primitive.
     k.mat("wood", "#ab5236", roughness=0.8)          # or k.mat("wood", 4) = palette index
     crate = k.box("crate", (1, 1, 1), bevel=0.03, material=wood)   # sits on the ground (z=0)
     post  = k.cylinder("post", radius=0.05, depth=1.2, location=(0.4, 0, 0), material=metal)
+    k.sphere("ball", radius=0.3); k.smooth(post, angle=40)   # style 3d.* gives segment/shading defaults
     k.parent(post, crate); k.join([a, b], "body"); k.origin_bottom(obj)
 """
 
@@ -73,9 +74,61 @@ def _uv(bm):
     return bm.loops.layers.uv.verify()
 
 
+# ---- style-driven defaults (STYLE = the active style's 3d section; missing keys = old behavior) ----
+
+def style_segments(kind: str, default: int = 12, style: dict | None = None) -> int:
+    """Default side count for a round shape ('cylinder', 'cone', 'sphere', 'torus')."""
+    seg = ((STYLE if style is None else style).get("segments")) or {}
+    v = seg.get(kind, seg.get("cylinder") if kind == "torus" else None)
+    return max(3, int(v)) if v else default
+
+
+def style_bevel_segments(default: int = 1, style: dict | None = None) -> int:
+    v = (((STYLE if style is None else style).get("bevel")) or {}).get("segments")
+    return max(1, int(v)) if v else default
+
+
+def style_shading(style: dict | None = None) -> tuple[str, float]:
+    """(mode flat|smooth|auto, angle limit in degrees)."""
+    sh = (STYLE if style is None else style).get("shading") or {}
+    return sh.get("mode", "flat"), float(sh.get("angle_limit_deg", 30))
+
+
+def smooth(ob, angle: float | None = None):
+    """Smooth shading with an angle limit (degrees; default = style 3d.shading.angle_limit_deg).
+    Faces smooth; edges sharper than the angle (or open) stay sharp."""
+    ang = math.radians(style_shading()[1] if angle is None else angle)
+    me = ob.data
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    for f in bm.faces:
+        f.smooth = True
+    for e in bm.edges:
+        e.smooth = not (len(e.link_faces) == 2 and e.calc_face_angle(0.0) > ang)
+    bm.to_mesh(me)
+    bm.free()
+    me.update()
+    return ob
+
+
+def flat(ob):
+    for p in ob.data.polygons:
+        p.use_smooth = False
+    return ob
+
+
+def _auto_shade(ob, round_shape: bool):
+    """Apply the style's shading: smooth = every shape, auto = round shapes only, flat = none."""
+    mode = style_shading()[0]
+    if mode == "smooth" or (mode == "auto" and round_shape):
+        smooth(ob)
+    return ob
+
+
 def box(name: str, size=(1, 1, 1), location=(0, 0, 0), bevel: float = 0.0,
-        bevel_segments: int = 1, material=None, on_ground: bool = True):
-    """Box of `size` meters. on_ground: bottom at the object's origin (z = location.z)."""
+        bevel_segments: int | None = None, material=None, on_ground: bool = True):
+    """Box of `size` meters. on_ground: bottom at the object's origin (z = location.z).
+    bevel_segments default: style 3d.bevel.segments."""
     bm = bmesh.new()
     _uv(bm)
     bmesh.ops.create_cube(bm, size=1.0, calc_uvs=True)
@@ -85,12 +138,14 @@ def box(name: str, size=(1, 1, 1), location=(0, 0, 0), bevel: float = 0.0,
     ob = _object(name, bm, material, location)
     if bevel > 0:
         add_bevel(ob, bevel, bevel_segments)
-    return ob
+    return _auto_shade(ob, False)
 
 
-def cylinder(name: str, radius: float = 0.5, depth: float = 1.0, vertices: int = 12,
+def cylinder(name: str, radius: float = 0.5, depth: float = 1.0, vertices: int | None = None,
              location=(0, 0, 0), axis: str = "Z", material=None, on_ground: bool = True,
-             radius_top: float | None = None):
+             radius_top: float | None = None, _kind: str = "cylinder"):
+    """vertices default: style 3d.segments.cylinder (12 if unset)."""
+    vertices = vertices or style_segments(_kind)
     bm = bmesh.new()
     _uv(bm)
     bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=vertices,
@@ -101,7 +156,56 @@ def cylinder(name: str, radius: float = 0.5, depth: float = 1.0, vertices: int =
     if axis in ("X", "Y"):
         rot = Matrix.Rotation(math.pi / 2, 4, "Y" if axis == "X" else "X")
         bmesh.ops.transform(bm, matrix=rot, verts=bm.verts)
-    return _object(name, bm, material, location)
+    return _auto_shade(_object(name, bm, material, location), True)
+
+
+def cone(name: str, radius: float = 0.5, depth: float = 1.0, vertices: int | None = None,
+         location=(0, 0, 0), axis: str = "Z", material=None, on_ground: bool = True):
+    """Cone (point up). vertices default: style 3d.segments.cone."""
+    return cylinder(name, radius, depth, vertices, location, axis, material, on_ground,
+                    radius_top=0.0, _kind="cone")
+
+
+def sphere(name: str, radius: float = 0.5, segments: int | None = None, rings: int | None = None,
+           location=(0, 0, 0), material=None, on_ground: bool = True):
+    """UV sphere. segments default: style 3d.segments.sphere; rings default segments // 2.
+    on_ground: bottom touches the origin plane."""
+    segments = segments or style_segments("sphere")
+    rings = rings or max(2, segments // 2)
+    bm = bmesh.new()
+    _uv(bm)
+    bmesh.ops.create_uvsphere(bm, u_segments=segments, v_segments=rings, radius=radius,
+                              calc_uvs=True)
+    if on_ground:
+        bmesh.ops.translate(bm, verts=bm.verts, vec=(0, 0, radius))
+    return _auto_shade(_object(name, bm, material, location), True)
+
+
+def torus(name: str, major: float = 0.5, minor: float = 0.15, segments: int | None = None,
+          ring_segments: int | None = None, location=(0, 0, 0), material=None,
+          on_ground: bool = True):
+    """Torus in the XY plane. segments (around) default: style 3d.segments.torus, else cylinder;
+    ring_segments (tube) default segments // 2, min 3."""
+    n = segments or style_segments("torus")
+    m = ring_segments or max(3, n // 2)
+    z0 = minor if on_ground else 0.0
+    bm = bmesh.new()
+    uv = _uv(bm)
+
+    def pt(i, j):
+        r = major + minor * math.cos(2 * math.pi * j / m)
+        a = 2 * math.pi * i / n
+        return (r * math.cos(a), r * math.sin(a), minor * math.sin(2 * math.pi * j / m) + z0)
+
+    vs = [[bm.verts.new(pt(i, j)) for j in range(m)] for i in range(n)]
+    for i in range(n):
+        for j in range(m):
+            f = bm.faces.new((vs[i][j], vs[(i + 1) % n][j], vs[(i + 1) % n][(j + 1) % m],
+                              vs[i][(j + 1) % m]))
+            for loop, (u, v) in zip(f.loops, ((i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1))):
+                loop[uv].uv = (u / n, v / m)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return _auto_shade(_object(name, bm, material, location), True)
 
 
 def wedge(name: str, size=(1, 1, 1), location=(0, 0, 0), material=None):
@@ -120,10 +224,10 @@ def wedge(name: str, size=(1, 1, 1), location=(0, 0, 0), material=None):
     return ob
 
 
-def add_bevel(ob, width: float = 0.02, segments: int = 1, angle_deg: float = 30):
+def add_bevel(ob, width: float = 0.02, segments: int | None = None, angle_deg: float = 30):
     m = ob.modifiers.new("Bevel", "BEVEL")
     m.width = width
-    m.segments = segments
+    m.segments = segments or style_bevel_segments()
     m.limit_method = "ANGLE"
     m.angle_limit = math.radians(angle_deg)
     m.harden_normals = False
