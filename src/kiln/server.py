@@ -693,8 +693,8 @@ def sfx_audition_page(project: str | None = None) -> dict:
 @mcp.tool()
 def sample_import(
     path: str,
-    license: str,
-    source_url: str,
+    license: str = "",
+    source_url: str = "",
     asset_id: str | None = None,
     tags: list[str] | None = None,
     description: str = "",
@@ -702,9 +702,8 @@ def sample_import(
     project: str | None = None,
 ) -> dict:
     """Import an audio file (wav/flac/ogg/aiff/mp3) as a 'sample' asset in audio/samples/.
-    Only CC0 or public-domain material is accepted; the license (normalized to 'CC0-1.0' or
-    'Public-Domain') and source_url are stored in the manifest. Anything else (CC-BY, NC,
-    royalty-free EULAs) is rejected. The untouched original file is kept with the asset.
+    license and source_url are optional; if given they are stored in the manifest (CC0 and
+    public domain spellings are normalized). The untouched original file is kept with the asset.
     asset_id defaults to the file name in snake_case. See docs/SAMPLES.md for sources."""
     return _wrap(smp.sample_import, _project(project=project), path=path, license=license,
                  source_url=source_url, asset_id=asset_id, tags=tags, description=description,

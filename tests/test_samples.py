@@ -65,12 +65,16 @@ def test_import_stores_license_and_original(proj: Project, tmp_path):
     assert res["license"] == "CC0-1.0"
 
 
+def test_import_license_and_source_optional(proj, tmp_path):
+    src = tone(tmp_path / "a.wav")
+    r = samples.sample_import(proj, path=str(src), asset_id="no_meta")
+    assert r["license"] == "unspecified" and proj.get("no_meta").source_url == ""
+    samples.sample_import(proj, path=str(src), asset_id="by_lic", license="CC-BY")
+    assert proj.get("by_lic").license == "CC-BY"
+
+
 def test_import_rejections(proj, tmp_path):
     src = tone(tmp_path / "a.wav")
-    with pytest.raises(KilnError, match="not accepted"):
-        samples.sample_import(proj, path=str(src), license="CC-BY", source_url=URL)
-    with pytest.raises(KilnError, match="source_url"):
-        samples.sample_import(proj, path=str(src), license="CC0", source_url="freesound")
     with pytest.raises(KilnError, match="not found"):
         samples.sample_import(proj, path=str(tmp_path / "nope.wav"), license="CC0", source_url=URL)
     junk = tmp_path / "junk.wav"

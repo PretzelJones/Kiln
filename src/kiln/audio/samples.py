@@ -85,11 +85,14 @@ def _commit(p: Project, *, asset_id: str, type: str, x: np.ndarray, sr: int, spe
 
 # ---- import -------------------------------------------------------------------------------
 
-def sample_import(p: Project, *, path: str, license: str, source_url: str,
+def sample_import(p: Project, *, path: str, license: str = "", source_url: str = "",
                   asset_id: str | None = None, tags: list[str] | None = None,
                   description: str = "", overwrite: bool = False) -> dict[str, Any]:
-    canon = normalize_license(license)
-    url = _check_url(source_url)
+    license, url = (license or "").strip(), (source_url or "").strip()
+    try:
+        canon = normalize_license(license) if license else "unspecified"
+    except KilnError:
+        canon = license  # no longer rejected: stored as given
     src = Path(path).expanduser()
     if not src.is_file():
         raise KilnError(f"File not found: {src}")
