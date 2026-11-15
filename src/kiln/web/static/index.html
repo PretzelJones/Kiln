@@ -246,7 +246,8 @@ async function openDetail(project, id) {
     ${a.seen_in && a.seen_in.length ? `<section><h3>See it in action</h3><div class="refs">${a.seen_in.map(r => refCard(r, "video")).join("")}</div></section>` : ""}
     <section><h3>Review</h3>${a.last_reject_note ? `<div class="sub">Last reject note: ${esc(a.last_reject_note)}</div>` : ""}
       <textarea id="rnote" rows="2" maxlength="2000" placeholder="Note (optional)" style="width:100%;margin:6px 0"></textarea>
-      <button onclick="review('${esc(a.project)}','${esc(a.id)}','approve')">Approve</button> <button onclick="review('${esc(a.project)}','${esc(a.id)}','reject')">Reject</button> <span class="sub" id="rmsg"></span></section>
+      <button onclick="review('${esc(a.project)}','${esc(a.id)}','approve')">Approve</button> <button onclick="review('${esc(a.project)}','${esc(a.id)}','reject')">Reject</button> <span class="sub" id="rmsg"></span>
+      <div style="margin-top:10px"><button id="delbtn" onclick="removeAsset('${esc(a.project)}','${esc(a.id)}',${(a.seen_in||[]).length})">Delete asset…</button></div></section>
     <section><h3>Pull into your app</h3><div class="pull"><code>${esc(say)}</code><button class="copy" data-copy="${esc(say)}">Copy</button></div>
       <div class="sub" style="margin-top:6px">Tell Claude Code this in your app's session. Kiln project: <b>${esc(a.pull.project)}</b>.</div></section>
     <section><h3>Details</h3><table>${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join("")}</table></section>
@@ -264,6 +265,21 @@ async function review(project, id, verb) {
   if (!r.ok) { msg.textContent = "Failed (" + r.status + ")"; return; }
   openDetail(project, id);
 }
+async function removeAsset(project, id, nVideos) {
+  const btn = $("#delbtn"), msg = $("#rmsg");
+  if (btn.dataset.armed !== "1") {
+    btn.dataset.armed = "1"; btn.textContent = "Really delete " + id + "?" + (nVideos ? " (used in " + nVideos + " video" + (nVideos > 1 ? "s" : "") + ")" : "") + " Click again";
+    setTimeout(() => { if (btn.isConnected) { btn.dataset.armed = ""; btn.textContent = "Delete asset…"; } }, 6000);
+    return;
+  }
+  const csrf = document.querySelector('meta[name=kiln-csrf]').content;
+  const r = await fetch(`/api/asset/${encodeURIComponent(project)}/${encodeURIComponent(id)}/delete`, {method: "POST",
+    headers: {"Content-Type": "application/json", "X-Kiln-CSRF": csrf}, body: JSON.stringify({confirm: true})});
+  if (!r.ok) { msg.textContent = "Delete failed (" + r.status + ")"; return; }
+  document.querySelector("dialog").close();
+  load();
+}
+window.removeAsset = removeAsset;
 window.review = review;
 window.openDetail = openDetail;
 load().catch(() => { $("#grid").innerHTML = '<div class="empty">Couldn\'t load the library.</div>'; });

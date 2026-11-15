@@ -34,6 +34,6 @@ You cannot hear. After `sfx_*`, `sample_process`, `music_render`, read the analy
 ## Library
 - `library_find` first; `library_use` a CC0 fit (import, then revise to adapt). If none fits: `library_search` > `library_fetch` > `library_verify` > `library_index` > `library_find`, then continue.
 - Never contact kenney.nl. Other Kenney packs come via `library/inbox/`; name the pack and ask Sean to drop it in.
-- Approve/reject lives on the library page; `last_reject_note` comes back on revise. Only approved assets are example/part sources.
+- Approve/reject/delete live on the library page (delete keeps history in history/_deleted/); `last_reject_note` comes back on revise. Only approved assets are example/part sources.
 - Never auto-convert pictures to sprites; wallpapers and photos stay full-size images.
 - Ask Sean only about sound quality and final style approval. After a batch run `credits_export`.

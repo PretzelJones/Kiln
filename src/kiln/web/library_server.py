@@ -4,7 +4,7 @@ Library root ($KILN_LIBRARY_ROOT, else $KILN_ROOT): either one Kiln project (a f
 assets.json) or a folder of projects (each subfolder with its own assets.json). With $KILN_PROJECTS
 set (and no $KILN_LIBRARY_ROOT) its projects are listed too. /api/assets?project=<name> and the
 page's project selector (also ?project= in the page URL) show one project; default = all. Nothing
-needs a login. The only writes: POST /api/asset/<project>/<id>/approve|reject {note} (review status,
+needs a login. The only writes: POST /api/asset/<project>/<id>/approve|reject {note} (review status) and /delete {confirm:true} (history kept in history/_deleted/),
 guarded by a per-process CSRF token in the page + same-origin check). Only files that belong to assets are served: never anything
 under a dot-folder (.kiln/ holds serve_token and mcp_token), never workers.json, never source
 code. See docs/LIBRARY_WEB.md.
@@ -183,6 +183,16 @@ class Library:
         return {"project": key, "id": asset_id, "status": status_of(e),
                 "needs_review": e.needs_review, "last_reject_note": last_reject_note(e)}
 
+    def remove(self, key: str, asset_id: str) -> dict:
+        """Delete an asset (history kept in history/_deleted/, recoverable)."""
+        d = self.projects().get(key)
+        if d is None or asset_id not in self.manifest(key).get("assets", {}):
+            raise KeyError(asset_id)
+        r = Project(d).delete(asset_id)
+        self._thumbs.clear()
+        return {"project": key, "deleted": asset_id, "files_removed": len(r["files_removed"]),
+                "history": r["history"]}
+
     # ---- detail --------------------------------------------------------------------------
     def detail(self, key: str, asset_id: str) -> dict:
         m = self.manifest(key)
@@ -353,7 +363,7 @@ class Handler(BaseHTTPRequestHandler):
     MAX_BODY = 8192
 
     def do_POST(self) -> None:  # noqa: N802
-        m = re.fullmatch(r"/api/asset/([^/]+)/([^/]+)/(approve|reject)", urllib.parse.urlparse(self.path).path)
+        m = re.fullmatch(r"/api/asset/([^/]+)/([^/]+)/(approve|reject|delete)", urllib.parse.urlparse(self.path).path)
         if not m:
             return self._json({"error": "not found"}, 404)
         host, origin = self.headers.get("Host", ""), self.headers.get("Origin")
@@ -367,6 +377,11 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 <= n <= self.MAX_BODY:
                 return self._json({"error": "body too large"}, 413)
             body = json.loads(self.rfile.read(n) or b"{}")
+            if m.group(3) == "delete":
+                if not (isinstance(body, dict) and body.get("confirm") is True):
+                    return self._json({"error": "confirm required"}, 400)
+                return self._json(self.library.remove(urllib.parse.unquote(m.group(1)),
+                                                      urllib.parse.unquote(m.group(2))))
             note = body.get("note", "") if isinstance(body, dict) else None
             if not isinstance(note, str) or len(note) > 2000:
                 return self._json({"error": "note must be a string up to 2000 chars"}, 400)

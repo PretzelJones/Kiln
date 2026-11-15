@@ -232,4 +232,21 @@ def test_approve_reject_flow(server, root):
     assert not is_approved(p, "nope")
     assert _post(server + "/api/asset/game_a/nope/approve", {}, token)[0] == 404
     assert _post(u + "approve", {"note": 5}, token)[0] == 400
-    assert _post(u + "delete", {}, token)[0] == 404
+
+
+def test_delete_asset(server, root):
+    import re
+
+    from kiln.project import Project
+    page = get(server + "/")[1].decode()
+    token = re.search(r'name="kiln-csrf" content="([^"]+)"', page).group(1)
+    u = server + "/api/asset/game_a/hero/delete"
+    p = Project(root / "game_a")
+    assert _post(u, {"confirm": True})[0] == 403
+    assert _post(u, {"confirm": True}, token, {"Origin": "http://evil.example"})[0] == 403
+    assert _post(u, {}, token)[0] == 400 and p.get("hero")
+    assert _post(server + "/api/asset/game_a/nope/delete", {"confirm": True}, token)[0] == 404
+    s, r = _post(u, {"confirm": True}, token)
+    assert s == 200 and r["deleted"] == "hero"
+    assert "hero" not in p.load_manifest()["assets"]
+    assert get(server + "/api/asset/game_a/hero")[0] == 404
