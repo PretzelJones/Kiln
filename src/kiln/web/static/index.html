@@ -25,6 +25,7 @@ input[type=search]{min-width:220px}
 .tab[aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .tab[aria-selected=true] b{color:inherit;opacity:.7}
 .tags{display:flex;gap:6px;flex-wrap:wrap;max-width:1400px;margin:8px auto 0}
+.tags .more{border-style:dashed;opacity:.85}
 .chip{font-size:12px;background:var(--chip);border-radius:99px;padding:2px 9px;border:1px solid transparent;cursor:pointer;color:var(--ink)}
 .chip.on{border-color:var(--accent);color:var(--accent);font-weight:600}
 main{max-width:1400px;margin:0 auto;padding:16px;display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}
@@ -89,7 +90,7 @@ th{color:var(--muted);font-weight:600;width:130px}a{color:var(--accent)}
 "use strict";
 const $ = s => document.querySelector(s);
 const esc = t => String(t ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const state = {section: "all", project: "", tags: new Set(), q: "", data: null};
+const state = {section: "all", project: "", tags: new Set(), q: "", data: null, tagsOpen: false};
 const WIDE = new Set(["sfx", "music", "samples", "models", "videos", "clips"]);
 const SMOOTH = new Set(["models", "videos", "clips"]);
 
@@ -139,8 +140,18 @@ function render() {
   $("#total").textContent = base.length + " assets";
   const tabs = [{key: "all", label: "All", count: base.length}, ...d.sections.map(s => ({...s, count: counts[s.key] || 0})).filter(s => s.count)];
   $("#tabs").innerHTML = tabs.map(t => `<button class="tab" role="tab" data-k="${t.key}" aria-selected="${t.key === state.section}">${esc(t.label)}<b>${t.count}</b></button>`).join("");
-  const tags = [...new Set(base.filter(a => state.section === "all" || a.section === state.section).flatMap(a => a.tags))].sort();
-  $("#tags").innerHTML = tags.map(t => `<button class="chip ${state.tags.has(t) ? "on" : ""}" data-t="${esc(t)}">${esc(t)}</button>`).join("");
+  const freq = {};
+  base.filter(a => state.section === "all" || a.section === state.section).forEach(a => a.tags.forEach(t => freq[t] = (freq[t] || 0) + 1));
+  const all = Object.keys(freq).sort(), TOP = 8;
+  let shown = all;
+  if (!state.tagsOpen && all.length > TOP) {
+    const top = new Set([...all].sort((x, y) => freq[y] - freq[x] || x.localeCompare(y)).slice(0, TOP));
+    state.tags.forEach(t => top.add(t));
+    shown = all.filter(t => top.has(t));
+  }
+  const chip = t => `<button class="chip ${state.tags.has(t) ? "on" : ""}" data-t="${esc(t)}">${esc(t)}</button>`;
+  const more = all.length > TOP ? `<button class="chip more" id="tagmore">${state.tagsOpen ? "Show fewer" : `+${all.length - shown.length} more`}</button>` : "";
+  $("#tags").innerHTML = shown.map(chip).join("") + more;
   const list = visible();
   const grid = $("#grid"); grid.className = WIDE.has(state.section) ? "wide" : "";
   grid.innerHTML = list.length ? list.map(cardHtml).join("") : `<div class="empty">Nothing here yet.</div>`;
@@ -191,6 +202,7 @@ function hydrate(root) {
 document.addEventListener("click", e => {
   const copy = e.target.closest("[data-copy]"); if (copy) { e.stopPropagation(); copyText(copy.dataset.copy, copy); return; }
   const tab = e.target.closest(".tab"); if (tab) { state.section = tab.dataset.k; state.tags.clear(); render(); return; }
+  if (e.target.closest("#tagmore")) { state.tagsOpen = !state.tagsOpen; render(); return; }
   const chip = e.target.closest("#tags .chip"); if (chip) { const t = chip.dataset.t; state.tags.has(t) ? state.tags.delete(t) : state.tags.add(t); render(); return; }
   if (e.target.closest("audio,a")) return;
   const card = e.target.closest(".card"); if (card) openDetail(card.dataset.p, card.dataset.id);
