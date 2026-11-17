@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import inspect
 import logging
+from pathlib import Path
 from typing import Any
 
 from mcp.server import MCPServer
