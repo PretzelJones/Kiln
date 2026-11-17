@@ -177,14 +177,17 @@ class Library:
 
     # ---- styles --------------------------------------------------------------------------
     def _style_dirs(self) -> dict[str, Path]:
-        """style name -> folder, from each project's styles/ (first project wins on a clash)."""
+        """style name -> folder, from each project's styles/ (on a clash, the copy with an example wins)."""
         out: dict[str, Path] = {}
         for d in self.projects().values():
             sd = d / "styles"
             if sd.is_dir():
                 for f in sorted(sd.iterdir()):
                     if f.is_dir() and (f / "style.json").is_file() and PROJECT_RE.match(f.name):
-                        out.setdefault(f.name, f)
+                        old = out.get(f.name)  # prefer a copy with an example picture
+                        if old is None or (not (old / style_lib.EXAMPLE).is_file()
+                                           and (f / style_lib.EXAMPLE).is_file()):
+                            out[f.name] = f
         return out
 
     def styles(self) -> dict:
