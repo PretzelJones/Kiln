@@ -89,6 +89,36 @@ def load(root: Path, name: str) -> dict[str, Any]:
     return st
 
 
+EXAMPLE = "example.png"
+EXAMPLE_MAX_H = 768
+
+
+def set_example(root: Path, name: str, images: list[Path]) -> dict[str, Any]:
+    """Save styles/<name>/example.png: the given PNGs side by side (transparent, max 768 px tall)."""
+    from PIL import Image
+    load(root, name)  # must exist
+    if not images:
+        raise KilnError("Give at least one image.")
+    ims = []
+    for f in images[:4]:
+        im = Image.open(f).convert("RGBA")
+        box = im.getbbox()
+        if box:
+            im = im.crop(box)
+        ims.append(im)
+    h = min(EXAMPLE_MAX_H, max(i.height for i in ims))
+    ims = [i.resize((max(1, round(i.width * h / i.height)), h), Image.LANCZOS) for i in ims]
+    pad = h // 12
+    out = Image.new("RGBA", (sum(i.width for i in ims) + pad * (len(ims) + 1), h + 2 * pad), (0, 0, 0, 0))
+    x = pad
+    for i in ims:
+        out.paste(i, (x, pad), i)
+        x += i.width + pad
+    dest = root / name / EXAMPLE
+    out.save(dest)
+    return {"style": name, "example": str(dest), "size": list(out.size)}
+
+
 def guide_text(root: Path, name: str) -> str:
     g = root / name / "guide.md"
     return g.read_text() if g.is_file() else ""
@@ -111,6 +141,7 @@ def list_styles(root: Path, name: str = "") -> list[dict[str, Any]]:
         guide = guide_text(root, n)
         row = {"name": n, "description": _one_line(st, guide), "kind": st.get("kind"),
                "kinds": [s for s in style_mod.SECTIONS if s in st]}
+        row["has_example"] = (root / n / EXAMPLE).is_file()
         if name:
             row.update(guide=guide, review=st.get("review", []))
         out.append(row)

@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from kiln.project import Project, last_reject_note, status_of
+from kiln import style_lib
 from kiln.util import KilnError
 
 DEFAULT_PORT = 47655
@@ -173,6 +174,37 @@ class Library:
         return {"sections": [{"key": k, "label": lab, "count": counts[k]} for k, lab in SECTIONS],
                 "projects": names, "project": project or "", "tags": tags, "assets": cards,
                 "root": self.root.name}
+
+    # ---- styles --------------------------------------------------------------------------
+    def _style_dirs(self) -> dict[str, Path]:
+        """style name -> folder, from each project's styles/ (first project wins on a clash)."""
+        out: dict[str, Path] = {}
+        for d in self.projects().values():
+            sd = d / "styles"
+            if sd.is_dir():
+                for f in sorted(sd.iterdir()):
+                    if f.is_dir() and (f / "style.json").is_file() and PROJECT_RE.match(f.name):
+                        out.setdefault(f.name, f)
+        return out
+
+    def styles(self) -> dict:
+        rows = []
+        for name, f in sorted(self._style_dirs().items()):
+            try:
+                st = json.loads((f / "style.json").read_text())
+            except (OSError, ValueError):
+                continue
+            guide = (f / "guide.md").read_text() if (f / "guide.md").is_file() else ""
+            rows.append({"name": name, "description": style_lib._one_line(st, guide), "guide": guide,
+                         "review": st.get("review", []),
+                         "example": f"/style/{urllib.parse.quote(name)}/example.png"
+                         if (f / style_lib.EXAMPLE).is_file() else None,
+                         "say": f"use the {name} style"})
+        return {"styles": rows}
+
+    def style_example(self, name: str) -> Path | None:
+        f = self._style_dirs().get(name)
+        return f / style_lib.EXAMPLE if f and (f / style_lib.EXAMPLE).is_file() else None
 
     # ---- review (the only writes) --------------------------------------------------------
     def review(self, key: str, asset_id: str, verdict: str, note: str) -> dict:
@@ -408,6 +440,14 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/static/model-viewer.min.js":
                 return self._send(200, (STATIC / "model-viewer.min.js").read_bytes(),
                                   "text/javascript", {"Cache-Control": "public, max-age=604800"})
+            if path == "/api/styles":
+                return self._json(lib.styles())
+            m = re.fullmatch(r"/style/([^/]+)/example\.png", path)
+            if m:
+                f = lib.style_example(urllib.parse.unquote(m.group(1)))
+                if f is None:
+                    return self._json({"error": "not found"}, 404)
+                return self._send(200, f.read_bytes(), "image/png", {"Cache-Control": "no-cache"})
             if path == "/api/assets":
                 proj = (urllib.parse.parse_qs(u.query).get("project") or [""])[0]
                 try:

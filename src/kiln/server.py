@@ -426,6 +426,25 @@ def style_create(name: str, guide: str, settings: str | dict, review: list[str],
 
 @mcp.tool()
 @_tracked
+def style_set_example(name: str, asset_ids: list[str], project: str | None = None) -> dict:
+    """Set a shared style's example picture (shown on the library page's Styles tab): the given
+    image assets' PNGs (1-4, from `project`) cropped and placed side by side."""
+    p = _wrap(Project.named, project)
+
+    def run():
+        files = []
+        for aid in asset_ids or []:
+            e = p.get(aid)
+            rel = e.master if str(e.master).endswith(".png") else e.preview
+            if not rel or not p.abs(rel).is_file():
+                raise KilnError(f"{aid} has no PNG image.")
+            files.append(p.abs(rel))
+        return style_lib.set_example(p.styles_dir, name, files)
+    return _wrap(run)
+
+
+@mcp.tool()
+@_tracked
 def sprite_create(
     asset_id: str,
     format: str,

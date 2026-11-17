@@ -120,6 +120,7 @@ const fmtBytes = n => n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : n > 1024 
 
 async function load() {
   const r = await fetch("/api/assets"); state.data = await r.json();
+  try { state.styles = (await (await fetch("/api/styles")).json()).styles || []; } catch { state.styles = []; }
   const p = $("#proj"); state.data.projects.forEach(x => p.add(new Option(x, x)));
   p.style.display = state.data.projects.length > 1 ? "" : "none";
   const want = new URLSearchParams(location.search).get("project");
@@ -139,7 +140,9 @@ function render() {
   const counts = {}; base.forEach(a => counts[a.section] = (counts[a.section] || 0) + 1);
   $("#total").textContent = base.length + " assets";
   const tabs = [{key: "all", label: "All", count: base.length}, ...d.sections.map(s => ({...s, count: counts[s.key] || 0})).filter(s => s.count)];
+  if ((state.styles || []).length) tabs.push({key: "styles", label: "Styles", count: state.styles.length});
   $("#tabs").innerHTML = tabs.map(t => `<button class="tab" role="tab" data-k="${t.key}" aria-selected="${t.key === state.section}">${esc(t.label)}<b>${t.count}</b></button>`).join("");
+  if (state.section === "styles") { $("#tags").innerHTML = ""; return renderStyles(); }
   const freq = {};
   base.filter(a => state.section === "all" || a.section === state.section).forEach(a => a.tags.forEach(t => freq[t] = (freq[t] || 0) + 1));
   const all = Object.keys(freq).sort(), TOP = 8;
@@ -156,6 +159,26 @@ function render() {
   const grid = $("#grid"); grid.className = WIDE.has(state.section) ? "wide" : "";
   grid.innerHTML = list.length ? list.map(cardHtml).join("") : `<div class="empty">Nothing here yet.</div>`;
   hydrate(grid);
+}
+function renderStyles() {
+  const q = state.q.toLowerCase().trim();
+  const list = state.styles.filter(s => !q || (s.name + " " + s.guide).toLowerCase().includes(q));
+  const grid = $("#grid"); grid.className = "";
+  grid.innerHTML = list.length ? list.map(s => `<article class="card scard" tabindex="0" data-style="${esc(s.name)}">
+    <div class="thumb plain">${s.example ? `<img class="smooth" loading="lazy" alt="${esc(s.name)}" src="${s.example}">` : '<span class="sub">no example yet</span>'}</div>
+    <div class="meta"><div class="id">${esc(s.name)}</div><div class="sub">${esc(s.description)}</div>
+      <div class="row"><button class="copy" data-copy="${esc(s.say)}">Copy “${esc(s.say)}”</button></div></div></article>`).join("")
+    : `<div class="empty">No styles match.</div>`;
+}
+function openStyle(name) {
+  const s = state.styles.find(x => x.name === name); if (!s) return;
+  const dlg = $("#dlg");
+  dlg.innerHTML = `<div class="dhead"><h2>${esc(s.name)}</h2><button class="copy" data-copy="${esc(s.say)}">Copy “${esc(s.say)}”</button><button class="x" onclick="this.closest('dialog').close()">Close</button></div>
+  <div class="dbody">${s.example ? `<div class="big"><img style="image-rendering:auto" src="${s.example}" alt="${esc(s.name)} example"></div>` : ""}
+    <section><h3>How it looks</h3><div style="white-space:pre-wrap;line-height:1.5">${esc(s.guide)}</div></section>
+    ${s.review.length ? `<section><h3>Review checks</h3><ul>${s.review.map(r => `<li>${esc(r)}</li>`).join("")}</ul></section>` : ""}
+    <section><h3>Use it</h3><div class="sub">Tell Kiln: <b>${esc(s.say)}</b> when asking for an asset.</div></section></div>`;
+  dlg.showModal();
 }
 function thumbHtml(a) {
   if (a.section === "animations") return `<div class="thumb"><div class="anim" data-a="${esc(a.project)}/${esc(a.id)}"></div></div>`;
@@ -205,9 +228,10 @@ document.addEventListener("click", e => {
   if (e.target.closest("#tagmore")) { state.tagsOpen = !state.tagsOpen; render(); return; }
   const chip = e.target.closest("#tags .chip"); if (chip) { const t = chip.dataset.t; state.tags.has(t) ? state.tags.delete(t) : state.tags.add(t); render(); return; }
   if (e.target.closest("audio,a")) return;
+  const sc = e.target.closest(".scard"); if (sc) { openStyle(sc.dataset.style); return; }
   const card = e.target.closest(".card"); if (card) openDetail(card.dataset.p, card.dataset.id);
 });
-document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.classList.contains("card")) openDetail(e.target.dataset.p, e.target.dataset.id); });
+document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.classList.contains("card")) e.target.dataset.style ? openStyle(e.target.dataset.style) : openDetail(e.target.dataset.p, e.target.dataset.id); });
 $("#q").addEventListener("input", e => { state.q = e.target.value; render(); });
 $("#proj").addEventListener("change", e => {
   state.project = e.target.value; state.tags.clear(); render();

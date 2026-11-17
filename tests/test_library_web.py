@@ -250,3 +250,23 @@ def test_delete_asset(server, root):
     assert s == 200 and r["deleted"] == "hero"
     assert "hero" not in p.load_manifest()["assets"]
     assert get(server + "/api/asset/game_a/hero")[0] == 404
+
+
+def test_styles_tab(server, root):
+    from PIL import Image
+
+    from kiln import style_lib
+    sd = root / "game_a" / "styles"
+    style_lib.ensure_seed(sd)
+    img = root / "x.png"
+    Image.new("RGBA", (40, 80), (200, 50, 50, 255)).save(img)
+    r = style_lib.set_example(sd, "pixel_db16", [img, img])
+    assert r["size"][1] > 80 and (sd / "pixel_db16" / "example.png").is_file()
+    s, body, _ = get(server + "/api/styles")
+    st = json.loads(body)["styles"]
+    assert s == 200 and st[0]["name"] == "pixel_db16" and st[0]["example"] and st[0]["guide"]
+    assert st[0]["say"] == "use the pixel_db16 style"
+    s, png, h = get(server + st[0]["example"])
+    assert s == 200 and png[:4] == b"\x89PNG"
+    assert get(server + "/style/nope/example.png")[0] == 404
+    assert get(server + "/style/..%2F..%2Fx/example.png")[0] == 404
