@@ -11,6 +11,7 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver import Image
 from mcp.server.mcpserver.exceptions import ToolError
 
+from . import gemini
 from . import help as kiln_help_text
 from . import media
 from . import prompts
@@ -441,6 +442,45 @@ def style_set_example(name: str, asset_ids: list[str], project: str | None = Non
             files.append(p.abs(rel))
         return style_lib.set_example(p.styles_dir, name, files)
     return _wrap(run)
+
+
+def _gem_ref(p: Project, ref: str) -> Path:
+    f = Path(ref).expanduser()
+    if f.is_file():
+        return f
+    e = p.get(ref)
+    rel = e.master if str(e.master).endswith(".png") else e.preview
+    if not rel or not p.abs(rel).is_file():
+        raise KilnError(f"{ref} is not an asset id or an image file.")
+    return p.abs(rel)
+
+
+@mcp.tool()
+def gemini_image(prompt: str, name: str, references: list[str] | None = None, aspect: str = "1:1",
+                 model: str | None = None, project: str | None = None) -> dict:
+    """Generate an image with the Gemini API (free/paid per Sean's Google project; capped per day,
+    see gemini_daily_cap in kiln_config.json). Saved as art/gemini/<name>.png in the project;
+    then use art_import / image_register to make it an asset. references: up to 6 asset ids or
+    image paths (used for consistency, e.g. an existing character). aspect: 1:1, 16:9, 9:16, 4:3,
+    3:4, 3:2, 2:3. Name is lowercase snake_case. Returns the path and today's usage."""
+    p = _project(project=project)
+    validate_name(name)
+    return _wrap(lambda: gemini.generate_image(
+        p.root, prompt, p.root / "art" / "gemini" / f"{name}.png",
+        [_gem_ref(p, r) for r in (references or [])], aspect, model))
+
+
+@mcp.tool()
+def gemini_tts(text: str, name: str, voice: str = "Kore", style: str = "", model: str | None = None,
+               project: str | None = None) -> dict:
+    """Generate speech with the Gemini API (capped per day). Saved as audio/gemini/<name>.wav
+    (24 kHz mono); import it with sample_import to make an asset. voice: a Gemini voice name
+    (e.g. Kore, Puck, Charon, Aoede, Fenrir, Zephyr). style: optional delivery direction such as
+    "Say warmly and slowly". Returns the path, length in seconds and today's usage."""
+    p = _project(project=project)
+    validate_name(name)
+    return _wrap(lambda: gemini.generate_speech(p.root, text, p.root / "audio" / "gemini" / f"{name}.wav",
+                                                voice, style, model))
 
 
 @mcp.tool()
