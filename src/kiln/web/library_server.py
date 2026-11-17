@@ -440,6 +440,11 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/" or path == "/index.html":
                 page = (STATIC / "index.html").read_bytes().replace(b"__KILN_CSRF__", self.csrf.encode())
                 return self._send(200, page, "text/html; charset=utf-8", {"Cache-Control": "no-store"})
+            if path in ("/favicon.svg", "/static/icon-180.png", "/favicon.ico"):
+                svg = path == "/favicon.svg"
+                f = STATIC / ("favicon.svg" if svg else "icon-180.png")
+                return self._send(200, f.read_bytes(), "image/svg+xml" if svg else "image/png",
+                                  {"Cache-Control": "public, max-age=86400"})
             if path == "/static/model-viewer.min.js":
                 return self._send(200, (STATIC / "model-viewer.min.js").read_bytes(),
                                   "text/javascript", {"Cache-Control": "public, max-age=604800"})
