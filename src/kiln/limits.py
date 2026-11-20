@@ -72,14 +72,26 @@ def _streak(p: Project, asset_id: str) -> int:
 def status(p: Project, asset_id: str, tier: str | None = None) -> dict[str, Any]:
     lim = load_limits()
     t = asset_tier(p, asset_id, tier)
-    return {
+    revs_all = p.get(asset_id).revisions
+    # A rebuild from library pieces (model_create base=, overwrite) starts a fresh count.
+    rb = max((r["revision"] for r in revs_all if r.get("rebuild")), default=None)
+    if rb is None:
+        revs, tokens = max(len(revs_all) - 1, 0), p.asset_tokens_total(asset_id)
+    else:
+        revs = sum(1 for r in revs_all if r["revision"] > rb)
+        log = p._read_token_log(p.history_dir(asset_id) / "tokens.json")
+        tokens = sum(int(x.get("tokens", 0)) for x in log if int(x.get("revision", 0)) >= rb)
+    out = {
         "tier": t,
-        "revisions": max(len(p.get(asset_id).revisions) - 1, 0),
+        "revisions": revs,
         "revision_cap": lim["revision_cap"].get(t, lim["revision_cap"]["simple"]),
-        "tokens": p.asset_tokens_total(asset_id),
+        "tokens": tokens,
         "token_budget": lim["token_budget"].get(t, lim["token_budget"]["simple"]),
         "no_improve_streak": _streak(p, asset_id),
     }
+    if rb is not None:
+        out["counted_from_rebuild"] = rb
+    return out
 
 
 def check(p: Project, asset_id: str, tier: str | None = None, improved: bool | None = None,

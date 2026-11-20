@@ -119,3 +119,23 @@ def test_model_formats_collapse_to_glb(proj):  # noqa: F811
     assert len(models) == 1 and models[0]["file"].endswith("crate.glb")
     assert len(models[0]["alt_formats"]) == 2
     assert all(proj.abs(a).is_file() for a in models[0]["alt_formats"])
+
+
+def test_rebuild_resets_limit_counts(tmp_path):
+    from kiln import limits
+    from kiln.project import Project
+    p = Project(tmp_path / "p")
+    p.init("t", 1, "pico8")
+    def gen(i):
+        p.commit_generation(asset_id="a", type="sfx", spec={"i": i}, master=b"x", master_ext=".wav",
+                            preview=b"x", preview_ext=".png", overwrite=i > 0)
+    for i in range(5):
+        gen(i)
+    p.log_tokens("a", 30000)
+    assert limits.status(p, "a")["revisions"] == 4
+    gen(5)
+    p.mark_revision("a", 6, rebuild=True)
+    p.log_tokens("a", 500)
+    gen(6)
+    s = limits.status(p, "a")
+    assert s["revisions"] == 1 and s["tokens"] == 500 and s["counted_from_rebuild"] == 6

@@ -154,7 +154,7 @@ def _library_gate(p: Project, asset_id: str, overwrite: bool, library_skip: str 
 def _mark_library(p: Project, res, fields: dict):
     if fields and isinstance(res, dict) and res.get("asset_id") and res.get("revision"):
         p.mark_revision(res["asset_id"], res["revision"], **fields)
-        res["library_check"] = {k: (v if k == "library_skip" else
+        res["library_check"] = {k: (v if k in ("library_skip", "rebuild") else
                                     {"query": v["query"], "close_match": v.get("close_match"),
                                      "matches": len(v["matches"])}) for k, v in fields.items()}
     return res
@@ -1132,6 +1132,8 @@ def model_create(
     rv = _review(review, views, render, tile, image, display_px, closeup_part, glass)
     p = _project(style, project)
     lib = _wrap(_library_gate, p, asset_id, overwrite, library_skip, based=bool(base))
+    if base and overwrite and asset_id in p.load_manifest()["assets"]:
+        lib["rebuild"] = True  # limits count revisions/tokens from here
     res = _wrap(m3d.model_create, p, asset_id=asset_id, script=script, seed=seed,
                 tags=tags, category=category, description=description, overwrite=overwrite, parts=parts,
                 rv=rv, tier=tier, base=base)
