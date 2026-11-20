@@ -399,14 +399,19 @@ def library_base(p: Project, ref: str) -> dict:
             "commit": pack.get("commit")}
 
 
-def _stage_base(p: Project, base: dict | None, job: dict, job_dir: Path) -> None:
-    """Copy the base model (plus same-folder .bin/.mtl/textures) into the job; runner imports it."""
+def _stage_base(p: Project, base: dict | list | None, job: dict, job_dir: Path) -> None:
+    """Copy base model(s) (plus same-folder .bin/.mtl/textures) into the job; runner imports them."""
     if not base:
         return
+    bases = base if isinstance(base, list) else [base]
+    job["base"] = [_stage_one(p, b, job_dir / "inputs" / f"base{i}", f"inputs/base{i}")
+                   for i, b in enumerate(bases)]
+
+
+def _stage_one(p: Project, base: dict, dest: Path, rel: str) -> str:
     src = p.abs(base["path"])
     if not src.is_file():
         raise KilnError(f"Library base file is gone: {base['path']} (re-fetch its pack).")
-    dest = job_dir / "inputs" / "base"
     dest.mkdir(parents=True, exist_ok=True)
     total = 0
     for f in [src] + sorted(x for x in src.parent.iterdir() if x != src and x.is_file()
@@ -420,7 +425,7 @@ def _stage_base(p: Project, base: dict | None, job: dict, job_dir: Path) -> None
     tex = src.parent / "Textures"  # common pack layout for OBJ/FBX textures
     if tex.is_dir() and total < BASE_MAX_BYTES:
         shutil.copytree(tex, dest / "Textures", dirs_exist_ok=True)
-    job["base"] = f"inputs/base/{src.name}"
+    return f"{rel}/{src.name}"
 
 
 def model_create(p: Project, *, asset_id: str, script: str | None = None, seed: int | None = None,
@@ -429,7 +434,12 @@ def model_create(p: Project, *, asset_id: str, script: str | None = None, seed: 
                  parts: dict[str, str] | None = None, rv: Review | None = None,
                  tier: str | None = None, base: str | None = None) -> dict[str, Any]:
     validate_name(asset_id, "asset id")
-    base_spec = library_base(p, base) if base else None
+    if isinstance(base, (list, tuple)):
+        if not base or len(base) > 12:
+            raise KilnError("base list must have 1..12 library files.")
+        base_spec = [library_base(p, b) for b in base]
+    else:
+        base_spec = library_base(p, base) if base else None
     if base_spec and script is None and parts is None:
         script = "# library base kept as is\n"
     if tier is None and overwrite and asset_id in p.load_manifest()["assets"]:

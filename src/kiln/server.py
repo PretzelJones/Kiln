@@ -1081,7 +1081,7 @@ def model_create(
     tile: int | None = None, image: bool = True, display_px: int | None = None,
     closeup_part: str | None = None, glass: str | None = None,
     tier: str | None = None,
-    base: str | None = None,
+    base: str | list[str] | None = None,
     library_skip: str | None = None,
 ) -> ImgOut:
     """Build a 3D model by running a bpy script in headless Blender. Saves a .blend master and a
@@ -1124,8 +1124,9 @@ def model_create(
     model_preview. Default sheet unchanged.
     Library first: a new asset needs library_find(..., for_asset=asset_id) beforehand (recorded in
     its history); if it found a close match, adapt it. base: a library file id/path (glTF/GLB,
-    OBJ or FBX, CC0 or MIT) imported into the scene before the script runs; the imported objects
-    are in BASE (list) and the script edits them (script may be omitted to keep it as is). Base
+    OBJ or FBX, CC0 or MIT), or a list of up to 12 (modular kits), imported into the scene before
+    the script runs: BASE = all imported objects, BASES = {file stem: [objects]} (each file once;
+    duplicate objects to reuse a piece). The script edits/assembles them (may be omitted). Base
     and license are kept in the spec and credited in CREDITS.md. library_skip: Sean's reason, only
     when he said to skip the library check or build from scratch despite a match."""
     rv = _review(review, views, render, tile, image, display_px, closeup_part, glass)

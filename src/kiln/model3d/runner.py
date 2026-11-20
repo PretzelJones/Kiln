@@ -1220,7 +1220,7 @@ def import_base(rel):
     objs = [o for o in bpy.data.objects if o not in before]
     for o in objs:
         o.select_set(False)
-    RESULT["base_objects"] = [o.name for o in objs]
+    RESULT.setdefault("base_objects", []).extend(o.name for o in objs)
     return objs
 
 
@@ -1240,7 +1240,12 @@ def main():
         g = {"bpy": bpy, "k": k, "math": math, "random": random, "Vector": Vector,
              "Matrix": Matrix, "bmesh": bmesh, "SEED": JOB.get("seed", 0),
              "PALETTE": list(k.PALETTE), "PALETTE_NAMES": dict(k.PALETTE_NAMES), "STYLE": dict(k.STYLE), "__name__": "__kiln_model__"}
-        g["BASE"] = import_base(JOB["base"]) if JOB.get("base") else []
+        bases = JOB.get("base") or []
+        bases = [bases] if isinstance(bases, str) else bases
+        g["BASES"] = {}
+        for rel in bases:  # each library file once; scripts duplicate objects as needed
+            g["BASES"][os.path.splitext(os.path.basename(rel))[0]] = import_base(rel)
+        g["BASE"] = [o for objs in g["BASES"].values() for o in objs]
         t = time.time()
         exec(compile(open(P(JOB["script"])).read(), "model_script.py", "exec"), g)
         RESULT["times"]["script"] = round(time.time() - t, 3)

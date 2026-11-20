@@ -221,15 +221,17 @@ def credits_export(p: Project) -> dict[str, Any]:
     for aid, d in sorted(assets.items()):
         spec_path = p.abs(d.get("source_spec", ""))
         spec = json.loads(spec_path.read_text()) if d.get("source_spec") and spec_path.is_file() else {}
-        src = spec if spec.get("kind") == "library_import" else spec.get("base")
-        if isinstance(src, dict) and src.get("pack"):
+        srcs = [spec] if spec.get("kind") == "library_import" else spec.get("base") or []
+        for src in (srcs if isinstance(srcs, list) else [srcs]):
+            if not (isinstance(src, dict) and src.get("pack")):
+                continue
             pk = packs.setdefault(src["pack"], {"author": src.get("author"),
                                                 "url": src.get("pack_url"),
                                                 "license": src.get("license"),
                                                 "notice": src.get("license_notice") or [],
                                                 "commit": src.get("commit"), "assets": []})
             pk["assets"].append((aid, src.get("file") + ("" if src is spec else " (adapted)")))
-        elif d.get("type") == "sample" or spec.get("kind") == "sample_process":
+        if d.get("type") == "sample" or spec.get("kind") == "sample_process":
             samples.append({"id": aid, "license": d.get("license"), "url": d.get("source_url")})
         if d.get("type") == "music" and d.get("dimensions", {}).get("soundfont"):
             music_rendered = True
