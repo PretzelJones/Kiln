@@ -107,3 +107,15 @@ def test_drive_quota_page_is_rejected(tmp_path, monkeypatch):
     with pytest.raises(KilnError, match="quota"):
         remote.drive_download(remote.Polite(tmp_path), "ID", dest)
     assert not dest.exists()
+
+
+def test_model_formats_collapse_to_glb(proj):  # noqa: F811
+    lib = Library(proj)
+    (lib.root / "inbox" / "packs").mkdir(parents=True)
+    make_zip(lib.root / "inbox" / "packs" / "kit.zip",
+             extra={"models/obj/crate.obj": b"v 0 0 0\n", "models/fbx/crate.fbx": b"fbx"})
+    lib.index()
+    models = [f for f in lib.load_index()["files"] if f["type"] == "model"]
+    assert len(models) == 1 and models[0]["file"].endswith("crate.glb")
+    assert len(models[0]["alt_formats"]) == 2
+    assert all(proj.abs(a).is_file() for a in models[0]["alt_formats"])

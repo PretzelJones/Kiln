@@ -594,6 +594,10 @@ class Library:
                 if t == "tile" and rec.get("width") and rec["width"] == rec.get("height"):
                     sizes[(rec["width"],)] = sizes.get((rec["width"],), 0) + 1
                 pack_files.append(rec)
+            pack_files = _collapse_formats(pack_files)
+            by_type = {}
+            for r in pack_files:
+                by_type[r["type"]] = by_type.get(r["type"], 0) + 1
             tile = max(sizes, key=sizes.get)[0] if sizes else None
             packs[d.name] = {"source": m["source"], "source_url": m.get("source_url"),
                              "author": m.get("author"), "commit": m.get("commit"),
@@ -750,6 +754,29 @@ class Library:
 
 
 # ---- helpers ------------------------------------------------------------------------------------
+
+MODEL_PREF = (".glb", ".gltf", ".fbx", ".obj", ".dae")
+
+
+def _collapse_formats(files: list[dict]) -> list[dict]:
+    """One index entry per model: the same name in GLB/OBJ/FBX/DAE folders collapses to the
+    preferred format (GLB first); the other copies stay on disk, listed in alt_formats."""
+    groups: dict[str, list[dict]] = {}
+    out = []
+    for r in files:
+        if r["type"] == "model":
+            groups.setdefault(Path(r["file"]).stem.lower(), []).append(r)
+        else:
+            out.append(r)
+    for recs in groups.values():
+        recs.sort(key=lambda r: MODEL_PREF.index(Path(r["file"]).suffix.lower())
+                  if Path(r["file"]).suffix.lower() in MODEL_PREF else 99)
+        keep = dict(recs[0])
+        if len(recs) > 1:
+            keep["alt_formats"] = [r["file"] for r in recs[1:]]
+        out.append(keep)
+    return out
+
 
 def _png(img: Image.Image) -> bytes:
     buf = io.BytesIO()

@@ -26,7 +26,7 @@ Workflow rules live only here. Pulling assets into a game project: see `kiln_hel
 After `sprite_create/revise`, `tileset_create`, `background_create`: open `previews/<id>.png`, run `palette_check`, critique silhouette (light, dark, checker), 1x readability, palette, light direction, consistency. `sprite_revise` with a `note` until clean; then report.
 
 ## Non-pixel 2D loop
-After `art_import`, `image_register`, `rig_2d` or SVG work, view the full-size smooth preview and the `in_app` one. Check silhouette, readability at in-app size, clean edges and transparency, consistency with the style guide. Revise within the cap, then report. Do not message the Mac/Gemini session about `image_prompts` packs until Sean says.
+After `art_import`, `image_register`, `rig_2d` or SVG work, view the full-size smooth preview and the `in_app` one. Check silhouette, readability at in-app size, clean edges and transparency, consistency with the style guide. Revise within the cap, then report. Image handoff to christmas-countdown is enabled (Sean, 2026-11-20): send `image_prompts` text there only for a real request.
 
 ## Sound loop
 You cannot hear. After `sfx_*`, `sample_process`, `music_render`, read the analysis PNG and metrics: clipping, clicks, length vs job, muddy low end, loudness vs `style.json`. For music check the piano roll, `seam_ok` and the seam panel. Fix with `sfx_revise` and a `note`. Everything stays `needs_review`; only Sean judges how it sounds.
