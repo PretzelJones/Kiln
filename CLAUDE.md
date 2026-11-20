@@ -32,8 +32,9 @@ After `art_import`, `image_register`, `rig_2d` or SVG work, view the full-size s
 You cannot hear. After `sfx_*`, `sample_process`, `music_render`, read the analysis PNG and metrics: clipping, clicks, length vs job, muddy low end, loudness vs `style.json`. For music check the piano roll, `seam_ok` and the seam panel. Fix with `sfx_revise` and a `note`. Everything stays `needs_review`; only Sean judges how it sounds.
 
 ## Library
-- `library_find` first; `library_use` a CC0 fit (import, then revise to adapt). If none fits: `library_search` > `library_fetch` > `library_verify` > `library_index` > `library_find`, then continue.
-- Never contact kenney.nl. Other Kenney packs come via `library/inbox/`; name the pack and ask Sean to drop it in.
+- Library first, enforced: `library_find(..., for_asset=<id>)` before every new `model_create`/`sprite_create` (the query and matches go in the asset's history; without it the build refuses). `library_skip=<reason>` only when Sean says to skip.
+- Adapt over scratch: on a `close_match`, start from it: 3D `model_create(base=<file>)` and edit `BASE`; 2D `library_use` import then `sprite_revise`. Licenses: CC0, public domain, MIT; `library_use` and `base` rewrite CREDITS.md.
+- Sources: Kenney GitHub starter kits and Quaternius fetch automatically (`library_search` > `library_fetch` > `library_verify` > `library_index`). kenney.nl and poly.pizza block bots: Sean drops packs into `library/inbox/packs/`; they are verified and indexed automatically.
 - Approve/reject/delete live on the library page (delete keeps history in history/_deleted/); `last_reject_note` comes back on revise. Only approved assets are example/part sources.
 - Never auto-convert pictures to sprites; wallpapers and photos stay full-size images.
 - Ask Sean only about sound quality and final style approval. After a batch run `credits_export`.

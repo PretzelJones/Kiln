@@ -125,6 +125,41 @@ def _safe_tool(*targs, **tkw):
 mcp.tool = _safe_tool  # type: ignore[method-assign]
 
 
+def _library_gate(p: Project, asset_id: str, overwrite: bool, library_skip: str | None,
+                  based: bool = False) -> dict:
+    """Library-first rule for new model_create/sprite_create assets: a library_find recorded for
+    this asset id (library_find(for_asset=...)) is required, and a close match must be adapted,
+    unless library_skip gives Sean's reason. Returns fields for the revision's history."""
+    if overwrite and asset_id in p.load_manifest()["assets"]:
+        return {}
+    skip = (library_skip or "").strip()
+    rec = Library(p).find_record(asset_id)
+    if rec is None and not skip:
+        raise KilnError(f"Library first: run library_find('<what you need>', for_asset='{asset_id}') "
+                        "before building, or pass library_skip='<reason Sean gave>' if Sean said "
+                        "to skip the library check.")
+    if rec and rec.get("close_match") and not based and not skip:
+        raise KilnError(f"library_find found a close match for {asset_id!r}: "
+                        f"{rec['close_match']}. Start from it (3D: model_create(base=...); 2D: "
+                        "library_use(mode='import') then sprite_revise), or pass "
+                        "library_skip='<reason Sean gave>' to build from scratch.")
+    out = {}
+    if rec:
+        out["library_find"] = rec
+    if skip:
+        out["library_skip"] = skip[:300]
+    return out
+
+
+def _mark_library(p: Project, res, fields: dict):
+    if fields and isinstance(res, dict) and res.get("asset_id") and res.get("revision"):
+        p.mark_revision(res["asset_id"], res["revision"], **fields)
+        res["library_check"] = {k: (v if k == "library_skip" else
+                                    {"query": v["query"], "close_match": v.get("close_match"),
+                                     "matches": len(v["matches"])}) for k, v in fields.items()}
+    return res
+
+
 def _wrap(fn, *args, **kwargs):
     try:
         return fn(*args, **kwargs)
@@ -501,6 +536,7 @@ def sprite_create(
     overwrite: bool = False,
     style: str | None = None,
     project: str | None = None,
+    library_skip: str | None = None,
 ) -> dict:
     """Create a sprite (or ui element) from one of three formats. Writes master (horizontal
     frame strip PNG), source spec, preview sheet (+ GIF/strip if animated) and a manifest entry.
@@ -518,13 +554,19 @@ def sprite_create(
         wobble_amount, seed, fill) -> filled variable-width <path>; wobble(pts, amount, seed);
         ink_filter(id) -> <defs> paper/ink texture, use filter="url(#ink)" on a <g>.
         Define render(i) -> RGBA Image, or set result = Image | [Image].
+    Library first: a new asset needs library_find(..., for_asset=asset_id) beforehand (recorded in
+    its history); a close match must be adapted (library_use import, then sprite_revise).
+    library_skip: Sean's reason, only when he said to skip.
     width/height are required for svg/pillow and checked for grid. Collisions are rejected unless
     overwrite=true (history is kept). Review per the project CLAUDE.md.
     style: optional style name from style_list; default is the project's style.
     """
-    return _wrap(img.sprite_create, _project(style, project), asset_id=asset_id, format=format, source=source,
-                 width=width, height=height, frames=frames, seed=seed, tags=tags, type=type,
-                 category=category, description=description, overwrite=overwrite)
+    p = _project(style, project)
+    lib = _wrap(_library_gate, p, asset_id, overwrite, library_skip)
+    res = _wrap(img.sprite_create, p, asset_id=asset_id, format=format, source=source,
+                width=width, height=height, frames=frames, seed=seed, tags=tags, type=type,
+                category=category, description=description, overwrite=overwrite)
+    return _mark_library(p, res, lib)
 
 
 @mcp.tool()
@@ -861,26 +903,28 @@ def music_stems(asset_id: str, project: str | None = None) -> dict:
 
 @mcp.tool()
 def library_search(query: str = "", type: str = "any", refresh: bool = False, project: str | None = None) -> dict:
-    """Search for CC0 asset packs: Kenney's GitHub starter kits (catalog cached 24 h) plus
-    anything in library/inbox/. type: sprites | tiles | ui | audio | models | textures |
+    """Search for CC0/MIT asset packs: Kenney's GitHub starter kits and Quaternius packs (catalog
+    cached 24 h) plus anything in library/inbox/ (and inbox/packs/). type: sprites | tiles | ui | audio | models | textures |
     backgrounds | any. Returns name, tags, per-type file counts, tile size (once indexed),
-    page URL, and whether it's already fetched/verified. kenney.nl itself is never contacted
-    (its robots.txt disallows bots); download other Kenney packs by hand into library/inbox/."""
+    page URL, and whether it's already fetched/verified. kenney.nl (robots.txt disallows bots) and
+    poly.pizza (bot challenge, keyed API) are never contacted: download those packs by hand into
+    library/inbox/packs/; they are verified and indexed automatically."""
     return _wrap(Library(_project(project=project)).search, query, type, refresh)
 
 
 @mcp.tool()
 def library_fetch(pack_url: str, project: str | None = None) -> dict:
-    """Download a pack once and unzip it into library/kenney/<pack>/ (cached by commit/sha, never
-    downloaded twice). pack_url: a GitHub repo URL from library_search, or 'inbox:<file or
-    folder>' for something you downloaded by hand. GitHub requests go one at a time, 3 s apart,
+    """Download a pack once into library/<source>/<pack>/ (cached, never downloaded twice).
+    pack_url: a GitHub repo URL or quaternius.com pack page from library_search, or 'inbox:<file
+    or folder>' for something downloaded by hand. Quaternius files come from the pack's public
+    Google Drive folder (glTF preferred, else FBX, else OBJ). GitHub requests go one at a time, 3 s apart,
     with a Kiln User-Agent. Run library_verify next."""
     return _wrap(Library(_project(project=project)).fetch, pack_url)
 
 
 @mcp.tool()
 def library_verify(pack: str, project: str | None = None) -> dict:
-    """Check the pack's license files say CC0 or public domain (and nothing conflicting). Packs
+    """Check the pack's license files say CC0, public domain or MIT (and nothing conflicting). Packs
     that fail are never indexed or usable. Screenshots, logos, splash screens and fonts are
     excluded from use."""
     return _wrap(Library(_project(project=project)).verify, pack)
@@ -895,11 +939,16 @@ def library_index(project: str | None = None) -> dict:
 
 
 @mcp.tool()
-def library_find(description: str, type: str | None = None, limit: int = 12, project: str | None = None) -> ImgOut:
+def library_find(description: str, type: str | None = None, limit: int = 12,
+                 for_asset: str | None = None, project: str | None = None) -> ImgOut:
     """Search the library index (e.g. 'coin pickup sound', '16x16 grass tile') and return the
     best matching files with a contact sheet of them to look at. type narrows to one asset type
-    (sprite, tile, ui, background, texture, sfx, music, model, vector)."""
-    return _with_image(_wrap(Library(_project(project=project)).find, description, type, limit))
+    (sprite, tile, ui, background, texture, sfx, music, model, vector). New packs in
+    library/inbox/packs/ are verified and indexed first. for_asset: the asset id you are about to
+    build; the query and matches are recorded (required before model_create/sprite_create).
+    close_match: a file whose name covers most of the query; adapt it rather than build anew."""
+    return _with_image(_wrap(Library(_project(project=project)).find, description, type, limit,
+                             for_asset))
 
 
 @mcp.tool()
@@ -917,7 +966,8 @@ def library_use(
     """Use a library file. mode='reference': style inspiration only for an original asset
     (logged in library.json, nothing added to the game). mode='import': copy it into the game
     as a normal asset (sfx are loudness-matched to style.json; the untouched original is kept)
-    with license, pack and exact source URL logged in assets.json. tile_size splits an imported
+    with license, pack and exact source URL logged in assets.json; CREDITS.md is rewritten with the
+    license and attribution. CC0, public-domain and MIT packs only. tile_size splits an imported
     tileset image into tiles. Imports are marked needs_review."""
     res = _wrap(libuse.library_use, _project(project=project), file, asset_id, mode, tile_size, as_type,
                 overwrite, tags, description)
@@ -1031,6 +1081,8 @@ def model_create(
     tile: int | None = None, image: bool = True, display_px: int | None = None,
     closeup_part: str | None = None, glass: str | None = None,
     tier: str | None = None,
+    base: str | None = None,
+    library_skip: str | None = None,
 ) -> ImgOut:
     """Build a 3D model by running a bpy script in headless Blender. Saves a .blend master and a
     glTF (.glb, Y-up) next to it, runs model_check and renders the preview sheet (8-angle
@@ -1069,12 +1121,22 @@ def model_create(
     or previewed alone (model_preview only_parts=) without resending the rest.
     style: optional style name from style_list; default is the project's style.
     Review image params (review, views, render, tile, image, display_px, closeup_part, glass): see
-    model_preview. Default sheet unchanged."""
+    model_preview. Default sheet unchanged.
+    Library first: a new asset needs library_find(..., for_asset=asset_id) beforehand (recorded in
+    its history); if it found a close match, adapt it. base: a library file id/path (glTF/GLB,
+    OBJ or FBX, CC0 or MIT) imported into the scene before the script runs; the imported objects
+    are in BASE (list) and the script edits them (script may be omitted to keep it as is). Base
+    and license are kept in the spec and credited in CREDITS.md. library_skip: Sean's reason, only
+    when he said to skip the library check or build from scratch despite a match."""
     rv = _review(review, views, render, tile, image, display_px, closeup_part, glass)
-    res = _wrap(m3d.model_create, _project(style, project), asset_id=asset_id, script=script, seed=seed,
+    p = _project(style, project)
+    lib = _wrap(_library_gate, p, asset_id, overwrite, library_skip, based=bool(base))
+    res = _wrap(m3d.model_create, p, asset_id=asset_id, script=script, seed=seed,
                 tags=tags, category=category, description=description, overwrite=overwrite, parts=parts,
-                rv=rv, tier=tier)
-    return _with_image(res)
+                rv=rv, tier=tier, base=base)
+    if base:
+        libuse.credits_export(p)
+    return _with_image(_mark_library(p, res, lib))
 
 
 @mcp.tool()

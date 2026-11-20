@@ -10,7 +10,8 @@ Topics: requests | tiers | tools | styles | roles | limits.""",
 export profile, animation, sound. Ask for anything missing in ONE message; Kiln replies with a cost estimate (tier, \
 expected revisions, image/token cost) before building.
 Style: request, else project default, else Kiln asks. A real reference image beats a description; put it in \
-library/inbox/. The CC0 library is checked first. Batch several assets in one message. Extras (video, emitter, \
+library/inbox/. The CC0/MIT library is checked first (library_find for_asset=<id> is required before \
+model_create/sprite_create; close matches are adapted, not rebuilt). Batch several assets in one message. Extras (video, emitter, \
 extra renders) only when asked. Kiln reports Result / Open issues / Tokens. Hero assets: you see a rough version \
 first and must OK it before detail work.""",
     "tiers": """Every model is tier simple or hero. Revision cap 3 / 6; token budget 40k / 150k; hero poly budgets are \

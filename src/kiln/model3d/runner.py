@@ -1204,6 +1204,26 @@ def run_video():
             "engine": "BLENDER_EEVEE", "device": RESULT["device"].get("cycles_device")}
 
 
+def import_base(rel):
+    """Import a library model (glTF/GLB, OBJ, FBX) as the starting point; return its objects."""
+    path = P(rel)
+    before = set(bpy.data.objects)
+    ext = os.path.splitext(path)[1].lower()
+    if ext in (".glb", ".gltf"):
+        bpy.ops.import_scene.gltf(filepath=path)
+    elif ext == ".obj":
+        bpy.ops.wm.obj_import(filepath=path, forward_axis="NEGATIVE_Z", up_axis="Y")
+    elif ext == ".fbx":
+        bpy.ops.import_scene.fbx(filepath=path)
+    else:
+        raise RuntimeError(f"unsupported base model: {ext}")
+    objs = [o for o in bpy.data.objects if o not in before]
+    for o in objs:
+        o.select_set(False)
+    RESULT["base_objects"] = [o.name for o in objs]
+    return objs
+
+
 def main():
     t_job = time.time()
     random.seed(JOB.get("seed", 0))
@@ -1220,6 +1240,7 @@ def main():
         g = {"bpy": bpy, "k": k, "math": math, "random": random, "Vector": Vector,
              "Matrix": Matrix, "bmesh": bmesh, "SEED": JOB.get("seed", 0),
              "PALETTE": list(k.PALETTE), "PALETTE_NAMES": dict(k.PALETTE_NAMES), "STYLE": dict(k.STYLE), "__name__": "__kiln_model__"}
+        g["BASE"] = import_base(JOB["base"]) if JOB.get("base") else []
         t = time.time()
         exec(compile(open(P(JOB["script"])).read(), "model_script.py", "exec"), g)
         RESULT["times"]["script"] = round(time.time() - t, 3)

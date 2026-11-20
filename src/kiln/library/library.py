@@ -128,7 +128,7 @@ class Library:
 
     def pack_dirs(self) -> list[Path]:
         out = []
-        for src in ("kenney", "local"):
+        for src in ("kenney", "quaternius", "local"):
             d = self.root / src
             if d.is_dir():
                 out += sorted(x for x in d.iterdir() if x.is_dir() and (x / PACK_META).is_file())
@@ -186,15 +186,60 @@ class Library:
                     "source": "github", "tags": tags, "counts": counts,
                     "file_count": sum(counts.values()), "tile_size": None,
                     "pushed_at": r.get("pushed_at")})
+        try:
+            for q in remote.quaternius_catalog(self.polite):
+                packs.append({
+                    "name": "quaternius_" + pack_slug(q["slug"]), "page_url": q["page_url"],
+                    "description": q["title"], "source": "quaternius",
+                    "repo_license": "CC0-1.0 (stated on site)",
+                    "tags": sorted(set(tokens(q["title"])) | {t for tag in q["tags"]
+                                                              for t in tokens(tag)}),
+                    "counts": {}, "file_count": None, "tile_size": None})
+        except KilnError as exc:
+            packs.append({"name": "quaternius_unavailable", "page_url": remote.QUATERNIUS,
+                          "description": f"catalog fetch failed: {exc}", "source": "quaternius",
+                          "tags": [], "counts": {}, "file_count": None, "tile_size": None})
         cat = {"fetched_epoch": time.time(), "fetched_at": now_iso(), "packs": packs}
         write_json(path, cat)
         return cat
 
     def inbox_items(self) -> list[Path]:
         inbox = self.root / "inbox"
-        inbox.mkdir(exist_ok=True)
-        return sorted(x for x in inbox.iterdir()
-                      if (x.is_file() and x.suffix.lower() == ".zip") or x.is_dir())
+        (inbox / "packs").mkdir(parents=True, exist_ok=True)
+        return sorted(x for d in (inbox, inbox / "packs") for x in d.iterdir()
+                      if not x.name.startswith(".") and x.name != "packs"
+                      and ((x.is_file() and x.suffix.lower() == ".zip") or x.is_dir()))
+
+    def sync_inbox(self) -> list[dict]:
+        """Fetch + verify every new zip/folder in library/inbox/packs/ (automatic indexing)."""
+        out = []
+        known = {self.meta(d).get("source_url") for d in self.pack_dirs()}
+        known_sha = {self.meta(d).get("zip_sha256") for d in self.pack_dirs()}
+        for item in sorted((self.root / "inbox" / "packs").glob("*")) if (
+                self.root / "inbox" / "packs").is_dir() else []:
+            if item.name.startswith(".") or not (item.is_dir() or item.suffix.lower() == ".zip"):
+                continue
+            ref = f"inbox:packs/{item.name}"
+            if ref in known and item.is_dir():
+                continue
+            if item.is_file() and hashlib.sha256(item.read_bytes()).hexdigest() in known_sha:
+                continue
+            try:
+                f = self._fetch_inbox(ref)
+                v = self.verify(f["pack"])
+                out.append({"pack": f["pack"], "verified": v["verified"],
+                            "license": v["license"], "reason": v["reason"]})
+            except KilnError as exc:
+                out.append({"item": item.name, "error": str(exc)})
+        return out
+
+    def inbox_pending(self) -> bool:
+        d = self.root / "inbox" / "packs"
+        if not d.is_dir():
+            return False
+        known = {self.meta(x).get("source_url") for x in self.pack_dirs()}
+        return any(f"inbox:packs/{x.name}" not in known for x in d.iterdir()
+                   if not x.name.startswith(".") and (x.is_dir() or x.suffix.lower() == ".zip"))
 
     def search(self, query: str = "", type: str = "any", refresh: bool = False) -> dict:
         if type not in SEARCH_TYPES:
@@ -240,13 +285,17 @@ class Library:
                 "description", "fetched", "verified", "score")
         return {"query": query, "type": type, "catalog_fetched_at": cat["fetched_at"],
                 "results": [{k: r.get(k) for k in keep} for r in out],
-                "note": "Only Kenney's GitHub starter kits are fetched automatically (kenney.nl "
-                        "disallows bots). Put other packs in library/inbox/."}
+                "note": "Fetched automatically: Kenney GitHub starter kits, Quaternius packs. "
+                        "kenney.nl and poly.pizza block bots: download those packs by hand into "
+                        "library/inbox/packs/ (indexed automatically)."}
 
     # ---- fetch ---------------------------------------------------------------------------------
     def fetch(self, pack_url: str) -> dict:
         if pack_url.startswith("inbox:") or not re.match(r"^https?://", pack_url):
             return self._fetch_inbox(pack_url)
+        if re.match(r"^https?://(www\.)?quaternius\.com/", pack_url):
+            return self._fetch_quaternius(pack_url.replace("http://", "https://").replace(
+                "://www.", "://"))
         owner, repo = remote.parse_repo(pack_url)
         name = pack_slug(repo)
         dest = self.root / "kenney" / name
@@ -271,6 +320,79 @@ class Library:
         self.save_meta(dest, meta)
         return {"pack": name, "cached": False, "path": self.p.rel(dest), "files": n,
                 "commit": commit[:12], "zip_bytes": dl["bytes"], "next": "library_verify"}
+
+    def _fetch_quaternius(self, page_url: str) -> dict:
+        slug = pack_slug(Path(page_url).stem)
+        name = f"quaternius_{slug}"
+        dest = self.root / "quaternius" / name
+        if (dest / PACK_META).is_file():
+            m = self.meta(dest)
+            return {"pack": name, "cached": True, "path": self.p.rel(dest),
+                    "files": m.get("file_count"), "verified": m.get("verification", {}).get("ok"),
+                    "next": None if m.get("verification") else "library_verify"}
+        info = remote.quaternius_pack_info(self.polite, page_url)
+        top = remote.drive_list(self.polite, info["folder"])
+        prefs = (("gltf", "glb"), ("fbx",), ("obj",))
+        chosen = None
+        for words in prefs:
+            chosen = next((e for e in top if e["folder"]
+                           and any(w in e["title"].lower() for w in words)), None)
+            if chosen:
+                break
+        files: list[tuple[str, str]] = []  # (relative path, drive id)
+
+        def walk(folder_id: str, prefix: str, depth: int) -> None:
+            for e in remote.drive_list(self.polite, folder_id):
+                if e["folder"]:
+                    if depth < 2:
+                        walk(e["id"], f"{prefix}{e['title']}/", depth + 1)
+                elif Path(e["title"]).suffix.lower() in (MODEL_EXT | IMAGE_EXT | {".mtl", ".bin"}):
+                    files.append((prefix + e["title"], e["id"]))
+                if len(files) > 600:
+                    raise KilnError("Pack has too many files to fetch one by one; download it "
+                                    "by hand into library/inbox/packs/.")
+
+        if chosen:
+            walk(chosen["id"], f"{chosen['title']}/", 0)
+        else:  # files at top level
+            files = [(e["title"], e["id"]) for e in top if not e["folder"]
+                     and Path(e["title"]).suffix.lower() in (MODEL_EXT | IMAGE_EXT | {".mtl"})]
+        if not any(Path(f).suffix.lower() in MODEL_EXT for f, _ in files):
+            raise KilnError("No glTF/FBX/OBJ files found in the pack's Drive folder; download it "
+                            "by hand into library/inbox/packs/.")
+        tmp = self.root / ".staging" / name
+        if tmp.exists():
+            shutil.rmtree(tmp)
+        tmp.mkdir(parents=True)
+        root = tmp.resolve()
+        total = 0
+        for i, (rel, fid) in enumerate(files):
+            safe = "/".join(pack_slug(x) if i < len(rel.split("/")) - 1 else x.replace("/", "_")
+                            for i, x in enumerate(rel.split("/")))
+            target = (tmp / safe).resolve()
+            if root not in target.parents:
+                raise KilnError(f"Unsafe file name in Drive folder: {rel}")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                total += remote.drive_download(self.polite, fid, target)["bytes"]
+            except KilnError:
+                shutil.rmtree(tmp, ignore_errors=True)
+                raise
+        if info["cc0"]:
+            (tmp / "License.txt").write_text(
+                f"License stated on {page_url}:\nCC0 1.0 Universal "
+                "(https://creativecommons.org/publicdomain/zero/1.0/)\nAuthor: Quaternius\n")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if dest.exists():
+            shutil.rmtree(dest)
+        shutil.move(str(tmp), str(dest))
+        meta = {"pack": name, "source": "quaternius", "source_url": page_url,
+                "drive_folder": info["folder"], "format_folder": chosen["title"] if chosen else None,
+                "fetched_at": now_iso(), "file_count": len(files), "bytes": total,
+                "author": "Quaternius (quaternius.com)"}
+        self.save_meta(dest, meta)
+        return {"pack": name, "cached": False, "path": self.p.rel(dest), "files": len(files),
+                "bytes": total, "format": meta["format_folder"], "next": "library_verify"}
 
     def _fetch_inbox(self, ref: str) -> dict:
         name_part = ref[len("inbox:"):] if ref.startswith("inbox:") else ref
@@ -306,9 +428,12 @@ class Library:
             shutil.rmtree(dest)
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(tmpdir), str(dest))
-        meta = {"pack": name, "source": f"inbox/{source}", "source_url": f"inbox:{src.name}",
-                "zip_sha256": sha, "fetched_at": now_iso(), "file_count": n,
-                "author": "Kenney (www.kenney.nl)" if source == "kenney" else "unknown"}
+        author = ("Kenney (www.kenney.nl)" if source == "kenney" else
+                  "Quaternius (quaternius.com)" if re.search(r"quaternius", lic_text, re.I)
+                  else "unknown")
+        meta = {"pack": name, "source": f"inbox/{source}",
+                "source_url": ref if ref.startswith("inbox:") else f"inbox:{src.name}",
+                "zip_sha256": sha, "fetched_at": now_iso(), "file_count": n, "author": author}
         self.save_meta(dest, meta)
         return {"pack": name, "cached": False, "path": self.p.rel(dest), "files": n,
                 "next": "library_verify"}
@@ -355,6 +480,8 @@ class Library:
                            key=lambda f: (len(f.relative_to(d).parts),
                                           not f.name.lower().startswith("licen")))
         evidence, others, exceptions, candidates = None, [], [], []
+        mit_evidence, notices = None, []
+        mit_re = re.compile(r"(\bMIT License\b|Permission is hereby granted, free of charge)", re.I)
         cc0_re = re.compile(r"(creative\s*commons\s*(zero|0)|\bcc0\b|cc-?zero|"
                             r"creativecommons\.org/publicdomain/zero|public\s+domain)", re.I)
         bad_re = re.compile(r"\b(cc[- ]?by|attribution[- ]share|non-?commercial|cc[- ]?nc|"
@@ -372,6 +499,10 @@ class Library:
                              + bool(re.search(r"\bassets?\b", ls, re.I))
                              + bool(f.name.lower().startswith("licen")))
                     candidates.append((score, {"file": str(f.relative_to(d)), "quote": ls[:300]}))
+                if mit_re.search(ls) and mit_evidence is None:
+                    mit_evidence = {"file": str(f.relative_to(d)), "quote": ls[:300]}
+                if re.match(r"^copyright\b", ls, re.I) and len(notices) < 5:
+                    notices.append(ls[:200])
                 if bad_re.search(ls):
                     others.append({"file": str(f.relative_to(d)), "line": ls[:200]})
                 if re.search(r"\b(made by|by [A-Z][a-z]+ [A-Z][a-z]+|except|not included|"
@@ -379,6 +510,10 @@ class Library:
                     exceptions.append({"file": str(f.relative_to(d)), "line": ls[:200]})
         if candidates:  # strongest statement: CC0 URL, mentions assets, in a LICENSE file
             evidence = max(candidates, key=lambda c: c[0])[1]
+        license_id = ("CC0-1.0" if evidence is not None else
+                      "MIT" if mit_evidence is not None else None)
+        if evidence is None and mit_evidence is not None:
+            evidence = mit_evidence
         ok = evidence is not None and not others
         # "Small Godot logo made by X" -> exclude files whose path contains "godot"
         logo_words = {w.lower() for e in exceptions
@@ -404,12 +539,13 @@ class Library:
             if reason:
                 excluded.append({"file": rel, "reason": reason})
         if evidence is None:
-            reason = "no CC0 or public-domain statement found in any license/readme file"
+            reason = "no CC0, public-domain or MIT statement found in any license/readme file"
         elif others:
-            reason = "license text also mentions a non-CC0 license; refusing to guess"
+            reason = "license text also mentions a non-CC0/MIT license; refusing to guess"
         else:
             reason = None
-        m["verification"] = {"ok": ok, "license": "CC0-1.0" if ok else None,
+        m["verification"] = {"ok": ok, "license": license_id if ok else None,
+                             "mit_notice": notices if license_id == "MIT" else [],
                              "evidence": evidence, "conflicts": others[:10],
                              "exceptions": exceptions[:10], "excluded": excluded,
                              "license_files": [str(f.relative_to(d)) for f in lic_files],
@@ -424,13 +560,14 @@ class Library:
     def index(self) -> dict:
         style = self.p.load_style()
         style_pal = {tuple(int(c[i:i + 2], 16) for i in (1, 3, 5)) for c in style_mod.pixel_palette_colors(style)}
+        inbox = self.sync_inbox()
         old = self.load_index()
         files, packs, skipped = [], {}, []
         for d in self.pack_dirs():
             m = self.meta(d)
             v = m.get("verification") or {}
             if not v.get("ok"):
-                skipped.append({"pack": d.name, "reason": "not verified CC0 (run library_verify)"
+                skipped.append({"pack": d.name, "reason": "not verified CC0/MIT (run library_verify)"
                                 if not v else v.get("reason")})
                 continue
             excluded = {e["file"] for e in v.get("excluded", [])}
@@ -461,6 +598,7 @@ class Library:
             packs[d.name] = {"source": m["source"], "source_url": m.get("source_url"),
                              "author": m.get("author"), "commit": m.get("commit"),
                              "license": v["license"], "license_evidence": v.get("evidence"),
+                             "license_notice": v.get("mit_notice", []),
                              "file_count": len(pack_files), "by_type": by_type,
                              "tile_size": tile, "tags": sorted({t for r in pack_files
                                                                 for t in r["tags"]})[:60]}
@@ -471,7 +609,8 @@ class Library:
         write_json(self.index_path, idx)
         return {"packs": {k: {"files": v["file_count"], "by_type": v["by_type"],
                               "tile_size": v["tile_size"]} for k, v in packs.items()},
-                "files": len(files), "skipped": skipped, "index": self.p.rel(self.index_path),
+                "files": len(files), "skipped": skipped, "inbox": inbox,
+                "index": self.p.rel(self.index_path),
                 "sheets": sheets}
 
     def _sheets(self, files: list[dict], packs: dict) -> dict:
@@ -497,11 +636,48 @@ class Library:
         return out
 
     # ---- find ------------------------------------------------------------------------------------
-    def find(self, description: str, type: str | None = None, limit: int = 12) -> dict:
+    @property
+    def find_log_path(self) -> Path:
+        return self.root / "find_log.json"
+
+    def find_record(self, asset_id: str) -> dict | None:
+        """Latest library_find record for an asset id (library-first gate)."""
+        if not self.find_log_path.is_file():
+            return None
+        recs = read_json(self.find_log_path).get(asset_id) or []
+        return recs[-1] if recs else None
+
+    def _log_find(self, asset_id: str, res: dict) -> dict:
+        validate_name(asset_id, "asset id")
+        log = read_json(self.find_log_path) if self.find_log_path.is_file() else {}
+        rec = {"at": now_iso(), "query": res["query"], "types": res.get("types", []),
+               "matches": [{"id": m["id"], "score": m["score"], "type": m["type"],
+                            "license": m.get("license")} for m in res["matches"][:5]],
+               "close_match": res.get("close_match"),
+               "index_files": res.get("index_files", 0)}
+        log.setdefault(asset_id, []).append(rec)
+        log[asset_id] = log[asset_id][-10:]
+        write_json(self.find_log_path, log)
+        return rec
+
+    def find(self, description: str, type: str | None = None, limit: int = 12,
+             for_asset: str | None = None) -> dict:
+        res = self._find(description, type, limit)
+        if for_asset:
+            res["recorded_for"] = for_asset
+            self._log_find(for_asset, res)
+        return res
+
+    def _find(self, description: str, type: str | None = None, limit: int = 12) -> dict:
+        synced = self.sync_inbox() if self.inbox_pending() else []
+        if synced:
+            self.index()
         idx = self.load_index()
         if not idx["files"]:
-            return {"matches": [], "note": "Library index is empty. library_search -> "
-                                          "library_fetch -> library_verify -> library_index."}
+            return {"query": description, "types": [type] if type else [], "matches": [],
+                    "close_match": None, "index_files": 0,
+                    "note": "Library index is empty. library_search -> "
+                            "library_fetch -> library_verify -> library_index."}
         q = [t for t in tokens(description) if t not in STOP]
         dims = re.search(r"(\d+)\s*[x×]\s*(\d+)", description.lower())
         want_types = {k for k, words in TYPE_WORDS.items() if set(q) & words}
@@ -509,13 +685,17 @@ class Library:
             want_types = {type}
         expanded = {t: (SYNONYMS.get(t, set()) | {t}) for t in q}
         scored = []
+        hits: dict[str, int] = {}
+        content_set = {t for t in q if not any(t in w for w in TYPE_WORDS.values())}
         for r in idx["files"]:
             ftoks = set(tokens(Path(r["file"]).stem))
             ptoks = set(r["tags"])
             s = 0.0
+            h = 0
             for t, alts in expanded.items():
                 if alts & ftoks:
                     s += 3 if t in ftoks else 2
+                    h += t in content_set
                 elif alts & ptoks:
                     s += 1
             if want_types:
@@ -531,13 +711,23 @@ class Library:
                     s -= 2
             if s > 0:
                 scored.append((s, r))
+                hits[r["id"]] = h if (not want_types or r["type"] in want_types) else 0
         scored.sort(key=lambda x: (-x[0], x[1]["file"]))
         top = [dict(r, score=round(s, 1)) for s, r in scored[:limit]]
         if dims:
             for r in top:
                 r["fits_dims"] = (r.get("width"), r.get("height")) == (int(dims.group(1)),
                                                                        int(dims.group(2)))
-        res = {"query": description, "types": sorted(want_types), "matches": top}
+        # close match: the file name covers most of the query's words (and the type fits)
+        content = [t for t in q if not any(t in w for w in TYPE_WORDS.values())]
+        need = max(1, math.ceil(0.6 * len(content))) if content else 99
+        close = next((r["id"] for r in top if hits.get(r["id"], 0) >= need), None)
+        res = {"query": description, "types": sorted(want_types), "matches": top,
+               "close_match": close, "index_files": len(idx["files"])}
+        if close:
+            res["adapt"] = ("Close match: start from it instead of scripting from scratch. 3D: "
+                            f"model_create(base='{close}', script=<changes>) or library_use import. "
+                            "2D: library_use(mode='import') then sprite_revise.")
         if top:
             slug = re.sub(r"[^a-z0-9]+", "_", description.lower()).strip("_")[:50] or "query"
             rel = f"previews/library_find/{slug}.png"
@@ -555,7 +745,7 @@ class Library:
         for r in idx["files"]:
             if file in (r["id"], r["file"]) or r["file"].endswith("/" + file.lstrip("/")):
                 return r
-        raise KilnError(f"{file!r} is not in the library index (only verified CC0 packs are "
+        raise KilnError(f"{file!r} is not in the library index (only verified CC0/MIT packs are "
                         "indexed). Use an id or path from library_find.")
 
 

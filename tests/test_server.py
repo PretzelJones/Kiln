@@ -19,6 +19,9 @@ def root(tmp_path, monkeypatch):
 
 
 def call(name, args=None):
+    if name in ("sprite_create", "model_create") and "library_skip" not in (args or {}):
+        args = {**(args or {}), "library_skip": "test"}  # library-first gate tested separately
+
     async def go():
         async with Client(mcp) as c:
             return await c.call_tool(name, args or {})

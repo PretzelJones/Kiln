@@ -21,6 +21,28 @@ IMPORT_TYPES = {"sprite": "sprite", "vector": "sprite", "tile": "tile", "ui": "u
                 "music": "music", "model": "model"}
 
 
+ALLOWED_LICENSES = ("CC0-1.0", "Public-Domain", "MIT")
+LICENSE_URLS = {"CC0-1.0": "https://creativecommons.org/publicdomain/zero/1.0/",
+                "Public-Domain": "public domain",
+                "MIT": "https://opensource.org/license/mit"}
+
+
+MIT_TEXT = """Permission is hereby granted, free of charge, to any person obtaining a copy of this
+software and associated documentation files (the "Software"), to deal in the Software without
+restriction, including without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or
+substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
+NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES
+OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."""
+
+
 def library_use(p: Project, file: str, asset_id: str, mode: str, tile_size: int | None = None,
                 as_type: str | None = None, overwrite: bool = False,
                 tags: list[str] | None = None, description: str = "") -> dict[str, Any]:
@@ -28,8 +50,8 @@ def library_use(p: Project, file: str, asset_id: str, mode: str, tile_size: int 
     rec = lib.lookup(file)
     idx = lib.load_index()
     pack = idx["packs"][rec["pack"]]
-    if pack.get("license") not in ("CC0-1.0", "Public-Domain"):
-        raise KilnError(f"Pack {rec['pack']!r} is not verified CC0/public domain.")
+    if pack.get("license") not in ALLOWED_LICENSES:
+        raise KilnError(f"Pack {rec['pack']!r} is not verified CC0, public domain or MIT.")
     validate_name(asset_id, "asset id")
     if mode == "reference":
         idx.setdefault("references", []).append(
@@ -63,17 +85,22 @@ def library_use(p: Project, file: str, asset_id: str, mode: str, tile_size: int 
     spec = {"kind": "library_import", "pack": rec["pack"], "file": rel_in_pack,
             "library_id": rec["id"], "source_url": src_url, "pack_url": pack.get("source_url"),
             "commit": commit_sha, "author": pack.get("author"), "license": pack["license"],
-            "license_evidence": pack.get("license_evidence"), "imported_at": now_iso(),
+            "license_evidence": pack.get("license_evidence"),
+            "license_notice": pack.get("license_notice", []), "imported_at": now_iso(),
             "note": "imported from library"}
     meta = dict(tags=sorted(set(tags or []) | {"library", rec["pack"]}),
                 category=rec["type"], description=description or f"{Path(rel_in_pack).name} "
                 f"from {rec['pack']}", license=pack["license"], source_url=src_url or "",
-                notes=f"CC0 import from {rec['pack']} ({pack.get('author') or 'unknown'})")
+                notes=f"{pack['license']} import from {rec['pack']} "
+                      f"({pack.get('author') or 'unknown'})")
     if a_type in ("sfx", "music"):
-        return _import_audio(p, rec, src, asset_id, a_type, spec, meta, overwrite)
-    if a_type == "model":
-        return _import_model(p, rec, src, asset_id, spec, meta, overwrite)
-    return _import_image(p, rec, src, asset_id, a_type, spec, meta, overwrite, tile_size)
+        out = _import_audio(p, rec, src, asset_id, a_type, spec, meta, overwrite)
+    elif a_type == "model":
+        out = _import_model(p, rec, src, asset_id, spec, meta, overwrite)
+    else:
+        out = _import_image(p, rec, src, asset_id, a_type, spec, meta, overwrite, tile_size)
+    out["credits"] = credits_export(p)["path"]  # license + attribution logged on every import
+    return out
 
 
 def _result(e, extra=None) -> dict:
@@ -194,19 +221,24 @@ def credits_export(p: Project) -> dict[str, Any]:
     for aid, d in sorted(assets.items()):
         spec_path = p.abs(d.get("source_spec", ""))
         spec = json.loads(spec_path.read_text()) if d.get("source_spec") and spec_path.is_file() else {}
-        if spec.get("kind") == "library_import":
-            pk = packs.setdefault(spec["pack"], {"author": spec.get("author"),
-                                                 "url": spec.get("pack_url"),
-                                                 "license": spec.get("license"),
-                                                 "commit": spec.get("commit"), "assets": []})
-            pk["assets"].append((aid, spec.get("file")))
+        src = spec if spec.get("kind") == "library_import" else spec.get("base")
+        if isinstance(src, dict) and src.get("pack"):
+            pk = packs.setdefault(src["pack"], {"author": src.get("author"),
+                                                "url": src.get("pack_url"),
+                                                "license": src.get("license"),
+                                                "notice": src.get("license_notice") or [],
+                                                "commit": src.get("commit"), "assets": []})
+            pk["assets"].append((aid, src.get("file") + ("" if src is spec else " (adapted)")))
         elif d.get("type") == "sample" or spec.get("kind") == "sample_process":
             samples.append({"id": aid, "license": d.get("license"), "url": d.get("source_url")})
         if d.get("type") == "music" and d.get("dimensions", {}).get("soundfont"):
             music_rendered = True
     refs = Library(p).load_index().get("references", [])
     lines = [f"# Credits", "", f"_Generated by Kiln on {now_iso()}._", ""]
-    if all(x["license"] in ("CC0-1.0", "Public-Domain") for x in samples):
+    if any(pk["license"] == "MIT" for pk in packs.values()):
+        lines += ["Third-party assets below are CC0, public domain or MIT. MIT packs require "
+                  "keeping their copyright and license notice, reproduced below.", ""]
+    elif all(x["license"] in ("CC0-1.0", "Public-Domain") for x in samples):
         lines += ["All third-party assets below are CC0 (public domain dedication) or public domain. "
                   "Credit isn't legally required; it's given anyway.", ""]
     else:
@@ -220,8 +252,11 @@ def credits_export(p: Project) -> dict[str, Any]:
             if pk["url"]:
                 lines.append(f"- Source: {pk['url']}" + (f" (commit {pk['commit'][:12]})"
                                                          if pk.get("commit") else ""))
-            lines.append(f"- License: {pk['license']} "
-                         "(https://creativecommons.org/publicdomain/zero/1.0/)")
+            lines.append(f"- License: {pk['license']} ({LICENSE_URLS.get(pk['license'], 'see pack')})")
+            if pk["license"] == "MIT":
+                for n in pk["notice"] or [f"Copyright (c) {pk['author'] or 'the pack author'}"]:
+                    lines.append(f"- Notice: {n}")
+                lines += ["", "```", MIT_TEXT, "```"]
             lines.append("- Used in this game: " + ", ".join(f"`{a}` ({f})" for a, f in pk["assets"]))
             lines.append("")
     if samples:

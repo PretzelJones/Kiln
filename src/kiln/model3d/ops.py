@@ -373,12 +373,65 @@ def _revise_parts(spec: dict, script, edits, part, add_part, remove_part
 
 # ---- tools ---------------------------------------------------------------------------------------
 
+BASE_EXT = (".glb", ".gltf", ".obj", ".fbx")
+BASE_SIBLING_EXT = (".bin", ".mtl", ".png", ".jpg", ".jpeg")
+BASE_MAX_BYTES = 60 * 1024 * 1024
+
+
+def library_base(p: Project, ref: str) -> dict:
+    """Spec record for a library model used as the starting point (CC0/MIT only)."""
+    from ..library.library import Library
+    from ..library.use import ALLOWED_LICENSES
+
+    lib = Library(p)
+    rec = lib.lookup(ref)
+    pack = lib.load_index()["packs"][rec["pack"]]
+    if pack.get("license") not in ALLOWED_LICENSES:
+        raise KilnError(f"Pack {rec['pack']!r} is not CC0, public domain or MIT.")
+    if Path(rec["file"]).suffix.lower() not in BASE_EXT:
+        raise KilnError(f"base must be a glTF/GLB, OBJ or FBX model, not {rec['file']}.")
+    data = p.abs(rec["file"]).read_bytes()
+    import hashlib
+    return {"library_id": rec["id"], "path": rec["file"], "pack": rec["pack"],
+            "file": rec["id"].split("/", 1)[1], "sha256": hashlib.sha256(data).hexdigest(),
+            "license": pack["license"], "license_notice": pack.get("license_notice", []),
+            "author": pack.get("author"), "pack_url": pack.get("source_url"),
+            "commit": pack.get("commit")}
+
+
+def _stage_base(p: Project, base: dict | None, job: dict, job_dir: Path) -> None:
+    """Copy the base model (plus same-folder .bin/.mtl/textures) into the job; runner imports it."""
+    if not base:
+        return
+    src = p.abs(base["path"])
+    if not src.is_file():
+        raise KilnError(f"Library base file is gone: {base['path']} (re-fetch its pack).")
+    dest = job_dir / "inputs" / "base"
+    dest.mkdir(parents=True, exist_ok=True)
+    total = 0
+    for f in [src] + sorted(x for x in src.parent.iterdir() if x != src and x.is_file()
+                            and x.suffix.lower() in BASE_SIBLING_EXT):
+        if f != src and f.suffix.lower() in (".bin", ".mtl") and f.stem != src.stem:
+            continue
+        total += f.stat().st_size
+        if total > BASE_MAX_BYTES:
+            break
+        shutil.copy2(f, dest / f.name)
+    tex = src.parent / "Textures"  # common pack layout for OBJ/FBX textures
+    if tex.is_dir() and total < BASE_MAX_BYTES:
+        shutil.copytree(tex, dest / "Textures", dirs_exist_ok=True)
+    job["base"] = f"inputs/base/{src.name}"
+
+
 def model_create(p: Project, *, asset_id: str, script: str | None = None, seed: int | None = None,
                  tags: list[str] | None = None, category: str = "prop", description: str = "",
                  overwrite: bool = False, textured_engine: str = "eevee",
                  parts: dict[str, str] | None = None, rv: Review | None = None,
-                 tier: str | None = None) -> dict[str, Any]:
+                 tier: str | None = None, base: str | None = None) -> dict[str, Any]:
     validate_name(asset_id, "asset id")
+    base_spec = library_base(p, base) if base else None
+    if base_spec and script is None and parts is None:
+        script = "# library base kept as is\n"
     if tier is None and overwrite and asset_id in p.load_manifest()["assets"]:
         tier = _tier(_spec(p, _entry(p, asset_id)))  # keep the existing asset's tier
     tier = style_mod.check_tier(tier or "simple")
@@ -403,9 +456,12 @@ def model_create(p: Project, *, asset_id: str, script: str | None = None, seed: 
         (job_dir / "model_script.py").write_text(build_script(parts))
         job = {**_base_job(p, category, seed, tier), "mode": "build", "script": "model_script.py",
                "save": True, "check": True, "preview": _preview_cfg(textured_engine, rv=rv)}
+        _stage_base(p, base_spec, job, job_dir)
         res = _run(p, job, job_dir)
         spec = {"kind": "model", "script": script, "seed": seed, "category": category, "tier": tier,
                 "ops": [], "note": "initial"}
+        if base_spec:
+            spec["base"] = base_spec
         if set(parts) != {"main"}:
             spec["parts"] = parts
         out = _commit(p, asset_id=asset_id, res=res, job_dir=job_dir, spec=spec,
@@ -454,6 +510,7 @@ def model_revise(p: Project, asset_id: str, script: str | None = None, note: str
         job = {**_base_job(p, spec["category"], spec["seed"], _tier(spec)), "mode": "build",
                "script": "model_script.py", "save": True, "check": True,
                "preview": _preview_cfg(textured_engine, rv=rv)}
+        _stage_base(p, new_spec.get("base"), job, job_dir)
         _ops_job(p, job, job_dir, spec.get("ops", []))
         res = _run(p, job, job_dir, w)
         out = _commit(p, asset_id=e.id, res=res, job_dir=job_dir, spec=new_spec, meta=_meta(e),
